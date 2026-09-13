@@ -1,13 +1,11 @@
 #pragma once
-#include <vector>
 
 namespace som {
 
-// Per-user preferences, kept in %APPDATA%\som\settings.ini.
+// Per-user preferences, kept in %APPDATA%\som\settings.ini. (Liked and recent songs live in
+// library.json; see library.h.)
 struct Settings {
   float volume = 0.8f;
-  int index = 0;
-  std::vector<int> liked;
 };
 
 Settings LoadSettings();

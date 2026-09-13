@@ -1,15 +1,60 @@
 #include "json.h"
+#include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace som::json {
-namespace {
 
-struct Reader {
-  std::string_view s;
-  size_t i = 0;
+namespace detail {
 
-  void Ws() { while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) ++i; }
-  bool Eat(char c) { Ws(); if (i < s.size() && s[i] == c) { ++i; return true; } return false; }
+class Parser {
+public:
+  explicit Parser(std::string_view s) : s_(s) {}
+
+  bool Parse(Value& out) {
+    Ws();
+    if (!ParseValue(out, 0)) return false;
+    Ws();
+    return i_ == s_.size();
+  }
+
+private:
+  std::string_view s_;
+  size_t i_ = 0;
+
+  void Ws() { while (i_ < s_.size() && (s_[i_] == ' ' || s_[i_] == '\t' || s_[i_] == '\n' || s_[i_] == '\r')) ++i_; }
+  bool At(char c) const { return i_ < s_.size() && s_[i_] == c; }
+  bool Literal(std::string_view word) {
+    if (s_.substr(i_, word.size()) != word) return false;
+    i_ += word.size();
+    return true;
+  }
+
+  bool ParseValue(Value& v, int depth) {
+    if (depth > 64 || i_ >= s_.size()) return false;
+    const char c = s_[i_];
+    if (c == '{') return ParseObject(v, depth);
+    if (c == '[') return ParseArray(v, depth);
+    if (c == '"') { v.type_ = Value::Type::String; return ParseString(v.string_); }
+    if (Literal("true")) { v.type_ = Value::Type::Bool; v.bool_ = true; return true; }
+    if (Literal("false")) { v.type_ = Value::Type::Bool; v.bool_ = false; return true; }
+    if (Literal("null")) { v.type_ = Value::Type::Null; return true; }
+    return ParseNumber(v);
+  }
+
+  bool ParseNumber(Value& v) {
+    const size_t start = i_;
+    while (i_ < s_.size() && (std::isdigit((unsigned char)s_[i_]) || std::strchr("+-.eE", s_[i_]))) ++i_;
+    if (i_ == start) return false;
+    const std::string text(s_.substr(start, i_ - start));
+    char* end = nullptr;
+    v.number_ = std::strtod(text.c_str(), &end);
+    if (end != text.c_str() + text.size()) return false;
+    v.type_ = Value::Type::Number;
+    return true;
+  }
 
   static void AppendUtf8(std::string& out, unsigned cp) {
     if (cp < 0x80) out += (char)cp;
@@ -19,10 +64,10 @@ struct Reader {
   }
 
   bool Hex4(unsigned& v) {
-    if (i + 4 > s.size()) return false;
+    if (i_ + 4 > s_.size()) return false;
     v = 0;
     for (int k = 0; k < 4; ++k) {
-      char c = s[i++];
+      const char c = s_[i_++];
       v <<= 4;
       if (c >= '0' && c <= '9') v |= c - '0';
       else if (c >= 'a' && c <= 'f') v |= c - 'a' + 10;
@@ -32,17 +77,15 @@ struct Reader {
     return true;
   }
 
-  bool String(std::string& out) {
-    Ws();
-    if (i >= s.size() || s[i] != '"') return false;
-    ++i;
-    while (i < s.size()) {
-      char c = s[i++];
+  bool ParseString(std::string& out) {
+    if (!At('"')) return false;
+    ++i_;
+    while (i_ < s_.size()) {
+      const char c = s_[i_++];
       if (c == '"') return true;
       if (c != '\\') { out += c; continue; }
-      if (i >= s.size()) return false;
-      char e = s[i++];
-      switch (e) {
+      if (i_ >= s_.size()) return false;
+      switch (s_[i_++]) {
         case '"': out += '"'; break;
         case '\\': out += '\\'; break;
         case '/': out += '/'; break;
@@ -54,8 +97,8 @@ struct Reader {
         case 'u': {
           unsigned cp;
           if (!Hex4(cp)) return false;
-          if (cp >= 0xD800 && cp <= 0xDBFF && i + 6 <= s.size() && s[i] == '\\' && s[i + 1] == 'u') {
-            i += 2;
+          if (cp >= 0xD800 && cp <= 0xDBFF && i_ + 6 <= s_.size() && s_[i_] == '\\' && s_[i_ + 1] == 'u') {
+            i_ += 2;
             unsigned lo;
             if (!Hex4(lo)) return false;
             cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
@@ -69,45 +112,104 @@ struct Reader {
     return false;
   }
 
-  // Skip a nested object or array, including any strings inside it.
-  bool SkipNested() {
-    int depth = 0;
-    while (i < s.size()) {
-      char c = s[i];
-      if (c == '"') { std::string ignored; if (!String(ignored)) return false; continue; }
-      ++i;
-      if (c == '{' || c == '[') ++depth;
-      else if (c == '}' || c == ']') { if (--depth == 0) return true; }
+  bool ParseArray(Value& v, int depth) {
+    ++i_;
+    v.type_ = Value::Type::Array;
+    Ws();
+    if (At(']')) { ++i_; return true; }
+    for (;;) {
+      Ws();
+      v.array_.emplace_back();
+      if (!ParseValue(v.array_.back(), depth + 1)) return false;
+      Ws();
+      if (At(',')) { ++i_; continue; }
+      if (At(']')) { ++i_; return true; }
+      return false;
     }
-    return false;
+  }
+
+  bool ParseObject(Value& v, int depth) {
+    ++i_;
+    v.type_ = Value::Type::Object;
+    Ws();
+    if (At('}')) { ++i_; return true; }
+    for (;;) {
+      Ws();
+      std::string key;
+      if (!ParseString(key)) return false;
+      Ws();
+      if (!At(':')) return false;
+      ++i_;
+      Ws();
+      v.object_.emplace_back(std::move(key), Value{});
+      if (!ParseValue(v.object_.back().second, depth + 1)) return false;
+      Ws();
+      if (At(',')) { ++i_; continue; }
+      if (At('}')) { ++i_; return true; }
+      return false;
+    }
   }
 };
 
-} // namespace
+} // namespace detail
 
-bool ParseObject(std::string_view text, Object& out) {
-  Reader r{text};
-  if (!r.Eat('{')) return false;
-  if (r.Eat('}')) return true;
-  for (;;) {
-    std::string key;
-    if (!r.String(key) || !r.Eat(':')) return false;
-    r.Ws();
-    if (r.i >= r.s.size()) return false;
-    char c = r.s[r.i];
-    if (c == '"') {
-      std::string v;
-      if (!r.String(v)) return false;
-      out.fields[key] = std::move(v);
-    } else if (c == '{' || c == '[') {
-      if (!r.SkipNested()) return false;
-    } else {
-      size_t start = r.i;
-      while (r.i < r.s.size() && r.s[r.i] != ',' && r.s[r.i] != '}' && r.s[r.i] != ' ') ++r.i;
-      out.fields[key] = std::string(r.s.substr(start, r.i - start));
+namespace {
+const Value kNull;
+}
+
+Value Value::Parse(std::string_view text, bool* ok) {
+  Value v;
+  detail::Parser parser(text);
+  const bool good = parser.Parse(v);
+  if (ok) *ok = good;
+  return good ? v : Value();
+}
+
+const Value& Value::operator[](std::string_view key) const {
+  if (type_ != Type::Object) return kNull;
+  for (const auto& [k, v] : object_)
+    if (k == key) return v;
+  return kNull;
+}
+
+std::string Value::Str(std::string_view fallback) const {
+  switch (type_) {
+    case Type::String: return string_;
+    case Type::Number: {
+      char buf[32];
+      if (std::fabs(number_) < 1e15 && number_ == std::floor(number_)) snprintf(buf, sizeof buf, "%lld", (long long)number_);
+      else snprintf(buf, sizeof buf, "%g", number_);
+      return buf;
     }
-    if (r.Eat(',')) continue;
-    return r.Eat('}');
+    case Type::Bool: return bool_ ? "true" : "false";
+    default: return std::string(fallback);
+  }
+}
+
+double Value::Num(double fallback) const {
+  switch (type_) {
+    case Type::Number: return number_;
+    case Type::Bool: return bool_ ? 1 : 0;
+    case Type::String: {
+      char* end = nullptr;
+      const double v = std::strtod(string_.c_str(), &end);
+      return end && end != string_.c_str() ? v : fallback;
+    }
+    default: return fallback;
+  }
+}
+
+int64_t Value::Int(int64_t fallback) const {
+  if (type_ == Type::Null || type_ == Type::Array || type_ == Type::Object) return fallback;
+  return (int64_t)Num((double)fallback);
+}
+
+bool Value::Bool(bool fallback) const {
+  switch (type_) {
+    case Type::Bool: return bool_;
+    case Type::Number: return number_ != 0;
+    case Type::String: return string_ == "true";
+    default: return fallback;
   }
 }
 
@@ -126,23 +228,6 @@ std::string Quote(std::string_view s) {
     }
   }
   return out + "\"";
-}
-
-std::string Object::Str(const std::string& key, const std::string& fallback) const {
-  auto it = fields.find(key);
-  return it == fields.end() ? fallback : it->second;
-}
-
-double Object::Num(const std::string& key, double fallback) const {
-  auto it = fields.find(key);
-  if (it == fields.end() || it->second.empty() || it->second == "null") return fallback;
-  return std::strtod(it->second.c_str(), nullptr);
-}
-
-bool Object::Bool(const std::string& key, bool fallback) const {
-  auto it = fields.find(key);
-  if (it == fields.end()) return fallback;
-  return it->second == "true";
 }
 
 } // namespace som::json

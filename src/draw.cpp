@@ -196,6 +196,19 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
       dl->AddLine(g(9, 7), g(17, 7), col, stroke);
       dl->AddLine(g(17, 7), g(17, 15), col, stroke);
       break;
+    case Icon::ChevronLeft:
+    case Icon::ChevronRight: {
+      const bool left = icon == Icon::ChevronLeft;
+      const ImVec2 pts[] = {g(left ? 15.0f : 9.0f, 5), g(left ? 8.0f : 16.0f, 12), g(left ? 15.0f : 9.0f, 19)};
+      dl->AddPolyline(pts, 3, col, 0, stroke * 1.15f);
+      break;
+    }
+    case Icon::Queue:
+      dl->AddLine(g(4, 7), g(16, 7), col, stroke);
+      dl->AddLine(g(4, 12), g(16, 12), col, stroke);
+      dl->AddLine(g(4, 17), g(11, 17), col, stroke);
+      dl->AddTriangleFilled(g(15, 14), g(21, 17.5f), g(15, 21), col);
+      break;
     // Window controls are drawn as crisp 1px glyphs, `size` pixels square.
     case Icon::WinMinimize: {
       const float y = std::floor(c.y) + 0.5f;

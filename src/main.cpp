@@ -1,4 +1,5 @@
-// som for Windows: a Dear ImGui (DirectX 11) shell around the official YouTube player.
+// som for Windows: a Dear ImGui (DirectX 11) music app on real catalog data, playing through the
+// official YouTube player.
 #include <windows.h>
 #include <windowsx.h>
 #include <dwmapi.h>
@@ -12,6 +13,8 @@
 #include "imgui_impl_win32.h"
 
 #include "app.h"
+#include "artwork.h"
+#include "net.h"
 #include "theme.h"
 #include "util.h"
 #include "webview.h"
@@ -26,6 +29,7 @@ IDXGISwapChain* g_swapChain = nullptr;
 ID3D11RenderTargetView* g_rtv = nullptr;
 UINT g_resizeWidth = 0, g_resizeHeight = 0;
 bool g_occluded = false;
+bool g_frameDue = false; // a network result arrived; draw it without waiting out the idle delay
 
 som::PlayerHost g_host;
 som::Fonts g_fonts;
@@ -36,6 +40,7 @@ std::chrono::steady_clock::time_point g_lastInput = std::chrono::steady_clock::n
 
 constexpr int kMinWidth = 1000, kMinHeight = 660;
 constexpr wchar_t kClassName[] = L"som.desktop";
+constexpr UINT kNetWake = WM_APP + 1;
 
 void CreateRenderTarget() {
   ID3D11Texture2D* back = nullptr;
@@ -78,9 +83,10 @@ void CleanupDeviceD3D() {
 }
 
 ImFont* AddFont(const wchar_t* file, float px) {
-  static const ImWchar ranges[] = {0x0020, 0x00FF, 0x2013, 0x2026, 0x2190, 0x2199, 0};
+  // Latin plus Latin Extended, general punctuation and arrows: enough for most artist names.
+  static const ImWchar ranges[] = {0x0020, 0x024F, 0x1E00, 0x1EFF, 0x2010, 0x2044, 0x2190, 0x2199, 0};
   ImGuiIO& io = ImGui::GetIO();
-  std::wstring path = g_exeDir + L"\\fonts\\" + file;
+  const std::wstring path = g_exeDir + L"\\fonts\\" + file;
   if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
     ImFontConfig cfg;
     cfg.SizePixels = px * g_dpi;
@@ -180,8 +186,12 @@ LRESULT WINAPI WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
       return 0;
     }
+    case kNetWake:
+      g_frameDue = true;
+      return 0;
     case WM_MOUSEMOVE: case WM_MOUSEWHEEL: case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN:
-    case WM_KEYDOWN: case WM_KEYUP: case WM_CHAR: case WM_MOUSELEAVE: case WM_SETFOCUS: case WM_KILLFOCUS:
+    case WM_RBUTTONUP: case WM_XBUTTONDOWN: case WM_XBUTTONUP: case WM_KEYDOWN: case WM_KEYUP: case WM_CHAR:
+    case WM_SYSKEYDOWN: case WM_MOUSELEAVE: case WM_SETFOCUS: case WM_KILLFOCUS:
       g_lastInput = std::chrono::steady_clock::now();
       break;
     case WM_APPCOMMAND: {
@@ -246,7 +256,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
   wc.lpszClassName = kClassName;
   RegisterClassExW(&wc);
 
-  // Open at 1280x820 (scaled), centred on the monitor under the cursor.
+  // Open at 1320x860 (scaled), centred on the monitor under the cursor.
   POINT cursor;
   GetCursorPos(&cursor);
   HMONITOR monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY);
@@ -260,8 +270,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
   }
   g_dpi = dpiX / 96.0f;
   const RECT work = mi.rcWork;
-  const int w = std::min((int)(1280 * g_dpi), (int)(work.right - work.left));
-  const int h = std::min((int)(820 * g_dpi), (int)(work.bottom - work.top));
+  const int w = std::min((int)(1320 * g_dpi), (int)(work.right - work.left));
+  const int h = std::min((int)(860 * g_dpi), (int)(work.bottom - work.top));
   HWND hwnd = CreateWindowExW(0, kClassName, L"som", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                               work.left + (work.right - work.left - w) / 2, work.top + (work.bottom - work.top - h) / 2,
                               w, h, nullptr, nullptr, instance, nullptr);
@@ -282,7 +292,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
   ImGui_ImplWin32_Init(hwnd);
   ImGui_ImplDX11_Init(g_device, g_context);
 
-  som::AppInit(hwnd, &g_host);
+  som::net::Init(hwnd, kNetWake);
+  som::AppInit(hwnd, &g_host, g_device);
   BuildFonts();
   g_host.Create(hwnd, g_exeDir + L"\\web", WebViewDataDir(), [](const std::string& json) { som::AppOnPlayerMessage(json); });
 
@@ -293,9 +304,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
   bool done = false;
   auto lastFrame = Clock::now();
   while (!done) {
-    // A lighter footprint. Messages are always pumped (the player page talks to us through them,
-    // many times a second) but a frame is drawn only when it is due: right away after input,
-    // otherwise when the UI's wait has passed (0 while animating, ~33 ms while music plays,
+    // A lighter footprint. Messages are always pumped (the player page and the network talk to us
+    // through them) but a frame is drawn only when it is due: right away after input or a network
+    // result, otherwise when the UI's wait has passed (0 while animating, ~33 ms while music plays,
     // 250 ms when nothing moves). Minimized, nothing is drawn at all.
     for (;;) {
       MSG msg;
@@ -308,7 +319,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
       if (IsIconic(hwnd)) { MsgWaitForMultipleObjects(0, nullptr, FALSE, INFINITE, QS_ALLINPUT); continue; }
       const auto now = Clock::now();
       const long long waitMs = g_occluded ? 250
-                             : now - g_lastInput < std::chrono::milliseconds(250) ? 0
+                             : g_frameDue || now - g_lastInput < std::chrono::milliseconds(250) ? 0
                              : som::AppIdleWaitMs();
       const long long elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastFrame).count();
       if (elapsed >= waitMs) break;
@@ -316,6 +327,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
     }
     if (done) break;
     lastFrame = Clock::now();
+    g_frameDue = false;
 
     if (g_occluded && g_swapChain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED) continue;
     g_occluded = false;
@@ -343,6 +355,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
     g_host.SetBounds(som::AppPlayerRect());
   }
 
+  som::net::Shutdown();
+  som::artwork::Shutdown();
   ImGui_ImplDX11_Shutdown();
   ImGui_ImplWin32_Shutdown();
   ImGui::DestroyContext();

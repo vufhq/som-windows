@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(som VERSION 0.1.0 LANGUAGES CXX)
+project(som VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,7 +13,11 @@ add_executable(som WIN32
   src/main.cpp
   src/ui.cpp
   src/draw.cpp
-  src/bridge.cpp
+  src/player.cpp
+  src/catalog.cpp
+  src/library.cpp
+  src/artwork.cpp
+  src/net.cpp
   src/webview.cpp
   src/json.cpp
   src/settings.cpp
@@ -31,7 +35,7 @@ target_compile_definitions(som PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_
   SOM_VERSION="${PROJECT_VERSION}" IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
 target_compile_options(som PRIVATE /utf-8 /permissive- /W3 /MP)
 target_link_libraries(som PRIVATE
-  d3d11 dxgi d3dcompiler dwmapi shlwapi shell32 ole32 advapi32 version
+  d3d11 dxgi d3dcompiler dwmapi shlwapi shell32 ole32 advapi32 version winhttp windowscodecs
   ${WEBVIEW2_DIR}/lib/WebView2LoaderStatic.lib)
 
 # The app loads its player page and fonts from beside the executable.

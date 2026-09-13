@@ -1,0 +1,88 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace som {
+
+namespace json { class Value; }
+
+// Real catalog data from Apple's iTunes Search API and the Apple Music RSS charts.
+struct Song {
+  int64_t id = 0; // iTunes trackId
+  std::string title, artist, album;
+  int64_t artistId = 0, albumId = 0;
+  int trackNumber = 0, discNumber = 1, discCount = 1;
+  int durationMs = 0;
+  std::string artwork; // artworkUrl100; artwork::Url gives other sizes
+  std::string genre, releaseDate, viewUrl;
+  bool explicit_ = false;
+};
+
+struct Album {
+  int64_t id = 0; // iTunes collectionId
+  std::string title, artist;
+  int64_t artistId = 0;
+  std::string artwork, genre, releaseDate, copyright, viewUrl;
+  int trackCount = 0;
+  bool explicit_ = false;
+};
+
+struct ArtistRef {
+  int64_t id = 0;
+  std::string name, genre;
+};
+
+enum class Load { Idle, Loading, Ready, Failed };
+
+struct AlbumPage {
+  Album album;
+  std::vector<Song> songs;
+  Load state = Load::Idle;
+};
+
+struct ArtistPage {
+  ArtistRef artist;
+  std::string viewUrl;
+  std::vector<Album> albums;
+  std::vector<Song> songs; // top songs
+  Load state = Load::Idle;
+};
+
+struct SearchPage {
+  std::string query;
+  std::vector<Song> songs;
+  std::vector<Album> albums;
+  std::vector<ArtistRef> artists;
+  Load state = Load::Idle;
+};
+
+struct Charts {
+  std::vector<Song> songs;
+  std::vector<Album> albums;
+  Load songsState = Load::Idle, albumsState = Load::Idle;
+};
+
+namespace catalog {
+
+// Picks the storefront (country) from the Windows region.
+void Init();
+const std::string& CountryName();
+
+void Search(const std::string& query);
+void RetrySearch();
+const SearchPage& GetSearch();
+
+// Pages load on first request and are then kept for the session.
+const AlbumPage& GetAlbum(int64_t id);
+void RetryAlbum(int64_t id);
+const ArtistPage& GetArtist(int64_t id);
+void RetryArtist(int64_t id);
+const Charts& GetTop();
+void RetryTop();
+
+bool ParseSong(const json::Value& v, Song& out);
+std::string SongJson(const Song& song); // the iTunes field names, so ParseSong reads it back
+
+} // namespace catalog
+} // namespace som

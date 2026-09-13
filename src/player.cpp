@@ -1,0 +1,384 @@
+#include "player.h"
+#include <windows.h>
+#include <shlobj.h>
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <numeric>
+#include <random>
+#include "imgui.h"
+#include "json.h"
+#include "net.h"
+#include "webview.h"
+
+namespace som {
+namespace {
+
+double Now() { return ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0; }
+
+// %LOCALAPPDATA%\som\player.log: what the player page and the match service said this session.
+void Log(const std::string& line) {
+  static const std::wstring path = [] {
+    PWSTR local = nullptr;
+    std::wstring p;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
+      p = std::wstring(local) + L"\\som";
+      CreateDirectoryW(p.c_str(), nullptr);
+      p += L"\\player.log";
+      DeleteFileW(p.c_str()); // one session per log
+    }
+    CoTaskMemFree(local);
+    return p;
+  }();
+  if (path.empty()) return;
+  if (FILE* f = _wfopen(path.c_str(), L"a")) {
+    fprintf(f, "%8.2f  %s\n", Now(), line.c_str());
+    fclose(f);
+  }
+}
+
+std::string Number(double v) {
+  char buf[32];
+  snprintf(buf, sizeof buf, "%.3f", v);
+  return buf;
+}
+
+// som's API. SOM_API_BASE points the app at another deployment (a preview, or `vercel dev`).
+std::string ApiBase() {
+  char buf[512];
+  size_t n = 0;
+  if (getenv_s(&n, buf, sizeof buf, "SOM_API_BASE") == 0 && n > 1) return buf;
+  return "https://som.vufh.dev";
+}
+
+std::mt19937& Rng() {
+  static std::mt19937 rng{std::random_device{}()};
+  return rng;
+}
+
+} // namespace
+
+void Player::Attach(PlayerHost* host, float volume) {
+  host_ = host;
+  volume_ = volume;
+}
+
+void Player::Restore(const Song& song) {
+  songs_ = {song};
+  order_ = {0};
+  pos_ = 0;
+  duration_ = song.durationMs / 1000.0;
+}
+
+const Song* Player::Current() const {
+  return pos_ >= 0 && pos_ < (int)order_.size() ? &songs_[order_[pos_]] : nullptr;
+}
+
+std::vector<const Song*> Player::UpNext(size_t max) const {
+  std::vector<const Song*> out;
+  for (int i = pos_ + 1; i < (int)order_.size() && out.size() < max; ++i) out.push_back(&songs_[order_[i]]);
+  return out;
+}
+
+bool Player::Loaded() const {
+  const Song* s = Current();
+  return s && loadedSong_ == s->id;
+}
+
+bool Player::Matching() const {
+  const Song* s = Current();
+  if (!s) return false;
+  auto it = matches_.find(s->id);
+  return it != matches_.end() && it->second.state == Match::State::Pending;
+}
+
+bool Player::ShowPlaying() const {
+  if (state_ == "playing" || state_ == "buffering") return true;
+  if (autoplay_ && Matching()) return true;
+  return intentUntil_ > Now();
+}
+
+double Player::Duration() const {
+  if (duration_ > 0) return duration_;
+  const Song* s = Current();
+  return s ? s->durationMs / 1000.0 : 0.0;
+}
+
+double Player::DisplayTime() const {
+  double t = time_;
+  if (state_ == "playing") t += Now() - timeReportedAt_;
+  return std::clamp(t, 0.0, std::max(0.0, Duration()));
+}
+
+void Player::OnMessage(const std::string& text) {
+  bool ok = false;
+  const json::Value m = json::Value::Parse(text, &ok);
+  if (!ok) return;
+  const std::string ev = m["ev"].Str();
+  if (ev != "time") Log(text);
+
+  if (ev == "ready") {
+    ready_ = true;
+    Send("{\"cmd\":\"init\",\"volume\":" + Number(volume_) + ",\"muted\":" + (muted_ ? "true" : "false") + "}");
+    if (autoplay_ && Current()) LoadCurrent(true); // a play pressed before the page was up
+  } else if (ev == "state") {
+    state_ = m["state"].Str();
+    if (state_ == "playing") {
+      intentUntil_ = -1;
+      failures_ = 0;
+      timeReportedAt_ = Now();
+      if (const Song* s = Current(); s && startedSong_ != s->id) {
+        startedSong_ = s->id;
+        if (onSongStarted) onSongStarted(*s);
+      }
+      Prefetch();
+    } else if (state_ == "paused") {
+      timeReportedAt_ = Now();
+    } else if (state_ == "ended") {
+      Advance(true, true);
+    }
+  } else if (ev == "time") {
+    time_ = m["t"].Num();
+    timeReportedAt_ = Now();
+    if (const double d = m["d"].Num(); d > 0) duration_ = d;
+  } else if (ev == "volume") {
+    volume_ = (float)m["volume"].Num(volume_);
+    muted_ = m["muted"].Bool();
+  } else if (ev == "error") {
+    const std::string code = m["code"].Str();
+    const Song* s = Current();
+    if (s && (code == "embed_not_allowed" || code == "not_found" || code == "html5_error" || code == "invalid_parameter")) {
+      Match& match = matches_[s->id];
+      if (++match.next < match.videos.size()) { SendLoad(*s); return; } // the next-best upload
+      match.state = Match::State::Failed;
+      match.failure = "This song can't be played through YouTube.";
+      Fail(match.failure + " Skipping to the next one.");
+      if (++failures_ < (int)order_.size()) Advance(false, true);
+      else { intentUntil_ = -1; autoplay_ = false; }
+      return;
+    }
+    Fail(code == "load_failed" ? "YouTube couldn't be reached. Check your connection and try again."
+                               : "This song is unavailable right now. Try another one.");
+    intentUntil_ = -1;
+    autoplay_ = false;
+  }
+}
+
+void Player::PlayList(const std::vector<Song>& songs, int start, bool shuffle) {
+  if (songs.empty()) return;
+  songs_ = songs;
+  order_.resize(songs_.size());
+  std::iota(order_.begin(), order_.end(), 0);
+  start = std::clamp(start, 0, (int)songs_.size() - 1);
+  shuffle_ = shuffle;
+  if (shuffle) {
+    std::swap(order_[0], order_[start]);
+    std::shuffle(order_.begin() + 1, order_.end(), Rng());
+    pos_ = 0;
+  } else {
+    pos_ = start;
+  }
+  failures_ = 0;
+  LoadCurrent(true);
+}
+
+void Player::PlayNext(const Song& song) {
+  if (!Current()) { PlayList({song}, 0); return; }
+  songs_.push_back(song);
+  order_.insert(order_.begin() + pos_ + 1, (int)songs_.size() - 1);
+}
+
+void Player::AddToQueue(const Song& song) {
+  if (!Current()) { PlayList({song}, 0); return; }
+  songs_.push_back(song);
+  order_.push_back((int)songs_.size() - 1);
+}
+
+void Player::JumpAhead(int count) {
+  if (order_.empty()) return;
+  pos_ = std::min(pos_ + count, (int)order_.size() - 1);
+  LoadCurrent(true);
+}
+
+void Player::Toggle() {
+  if (ShowPlaying()) { Pause(); return; }
+  if (!Current()) return;
+  if (Loaded() && state_ != "error") {
+    if (state_ == "ended") Seek(0);
+    ExpectPlaying();
+    autoplay_ = true;
+    Send("{\"cmd\":\"play\"}");
+    return;
+  }
+  LoadCurrent(true);
+}
+
+void Player::Pause() {
+  intentUntil_ = -1;
+  autoplay_ = false;
+  if (state_ == "playing" || state_ == "buffering") {
+    time_ = DisplayTime();
+    state_ = "paused";
+  }
+  Send("{\"cmd\":\"pause\"}");
+}
+
+void Player::Next() { Advance(false, ShowPlaying()); }
+
+void Player::Previous() {
+  if (DisplayTime() > 3 || pos_ <= 0) { Seek(0); return; }
+  const bool playing = ShowPlaying();
+  --pos_;
+  LoadCurrent(playing);
+}
+
+void Player::Seek(double seconds) {
+  time_ = seconds;
+  timeReportedAt_ = Now();
+  Send("{\"cmd\":\"seek\",\"t\":" + Number(seconds) + "}");
+}
+
+void Player::SetVolume(float volume) {
+  volume_ = std::clamp(volume, 0.0f, 1.0f);
+  Send("{\"cmd\":\"volume\",\"v\":" + Number(volume_) + "}");
+  if (muted_ && volume_ > 0) {
+    muted_ = false;
+    Send("{\"cmd\":\"mute\",\"on\":false}");
+  }
+}
+
+void Player::ToggleMute() {
+  muted_ = !muted_;
+  Send(std::string("{\"cmd\":\"mute\",\"on\":") + (muted_ ? "true" : "false") + "}");
+}
+
+void Player::ToggleShuffle() {
+  shuffle_ = !shuffle_;
+  if (order_.empty()) return;
+  if (shuffle_) {
+    std::shuffle(order_.begin() + pos_ + 1, order_.end(), Rng());
+  } else {
+    // Back to list order, keeping the current song where it is in the list.
+    const int current = order_[pos_];
+    std::iota(order_.begin(), order_.end(), 0);
+    pos_ = current;
+  }
+}
+
+void Player::CycleRepeat() {
+  repeat_ = repeat_ == "off" ? "all" : repeat_ == "all" ? "one" : "off";
+}
+
+void Player::LoadCurrent(bool autoplay) {
+  const Song* s = Current();
+  if (!s) return;
+  autoplay_ = autoplay;
+  if (autoplay) ExpectPlaying();
+  time_ = 0;
+  timeReportedAt_ = Now();
+  duration_ = s->durationMs / 1000.0;
+  if (loadedSong_ != s->id) state_ = "idle";
+
+  Match& m = matches_[s->id];
+  switch (m.state) {
+    case Match::State::Ready: SendLoad(*s); break;
+    case Match::State::Pending: break; // OnMatch loads it
+    case Match::State::Failed:
+      Fail(m.failure);
+      intentUntil_ = -1;
+      autoplay_ = false;
+      break;
+    case Match::State::None: RequestMatch(*s); break;
+  }
+}
+
+void Player::SendLoad(const Song& song) {
+  const Match& m = matches_[song.id];
+  if (m.next >= m.videos.size()) return;
+  loadedSong_ = song.id;
+  Send("{\"cmd\":\"load\",\"videoId\":" + json::Quote(m.videos[m.next]) + ",\"autoplay\":" + (autoplay_ ? "true" : "false") + "}");
+}
+
+void Player::RequestMatch(const Song& song) {
+  matches_[song.id].state = Match::State::Pending;
+  const std::string url = ApiBase() + "/api/match?id=" + std::to_string(song.id) + "&title=" + net::UrlEncode(song.title) +
+                          "&artist=" + net::UrlEncode(song.artist) + "&duration=" + std::to_string(song.durationMs / 1000);
+  const int64_t id = song.id;
+  net::Get(url, [this, id](net::Response& r) { OnMatch(id, r.status, r.body); }, {}, true);
+}
+
+void Player::OnMatch(int64_t id, int status, const std::string& body) {
+  Match& m = matches_[id];
+  m.videos.clear();
+  m.next = 0;
+  if (status == 200) {
+    bool ok = false;
+    const json::Value root = json::Value::Parse(body, &ok);
+    for (const json::Value& c : root["candidates"].Items())
+      if (std::string video = c["videoId"].Str(); !video.empty()) m.videos.push_back(std::move(video));
+    if (!m.videos.empty()) m.state = Match::State::Ready;
+    else { m.state = Match::State::Failed; m.failure = "Couldn't find this song on YouTube."; }
+  } else {
+    // Worth retrying later, so the song is not marked as failed.
+    m.state = Match::State::None;
+    m.failure = status == 0     ? "Couldn't reach som. Check your connection and try again."
+              : status == 429   ? "Too many new songs at once. Try again in a minute."
+              : status == 503   ? "Playback isn't available right now. The som service isn't set up for it yet."
+                                : "Couldn't find this song right now. Try again.";
+  }
+  Log("match " + std::to_string(id) + " -> HTTP " + std::to_string(status) + ", " + std::to_string(m.videos.size()) + " candidates");
+
+  const Song* s = Current();
+  if (!s || s->id != id) return; // a prefetch, or the listener moved on
+  if (m.state == Match::State::Ready) {
+    if (autoplay_) ExpectPlaying();
+    SendLoad(*s);
+    return;
+  }
+  Fail(m.failure);
+  intentUntil_ = -1;
+  if (m.state == Match::State::Failed && autoplay_ && ++failures_ < (int)order_.size()) Advance(false, true);
+  else autoplay_ = false;
+}
+
+void Player::Advance(bool automatic, bool autoplay) {
+  if (order_.empty()) return;
+  if (automatic && repeat_ == "one") {
+    Seek(0);
+    ExpectPlaying();
+    Send("{\"cmd\":\"play\"}");
+    return;
+  }
+  if (pos_ + 1 < (int)order_.size()) ++pos_;
+  else if (repeat_ == "all") pos_ = 0;
+  else {
+    if (automatic) { autoplay_ = false; intentUntil_ = -1; }
+    return;
+  }
+  LoadCurrent(autoplay);
+}
+
+void Player::Prefetch() {
+  // Look up the next song while this one plays, so the skip is instant.
+  if (pos_ + 1 >= (int)order_.size()) return;
+  const Song& next = songs_[order_[pos_ + 1]];
+  if (matches_[next.id].state == Match::State::None) RequestMatch(next);
+}
+
+void Player::Fail(const std::string& message) {
+  error_ = message;
+  ++errorSerial_;
+}
+
+void Player::ExpectPlaying() {
+  // Keep showing "playing" through a load or skip. If playback never starts, the page's real state
+  // takes over after a few seconds.
+  intentUntil_ = Now() + 6.0;
+}
+
+void Player::Send(const std::string& json) {
+  if (json.find("\"cmd\":\"volume\"") == std::string::npos) Log("-> " + json.substr(0, 160));
+  if (host_ && ready_) host_->Send(json);
+}
+
+} // namespace som

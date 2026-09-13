@@ -3,6 +3,7 @@
 #include <string>
 
 struct ImFont;
+struct ID3D11Device;
 
 namespace som {
 
@@ -24,7 +25,7 @@ struct Chrome {
   RECT controls{}; // minimize / maximize / close, excluded from dragging
 };
 
-void AppInit(HWND hwnd, PlayerHost* host);
+void AppInit(HWND hwnd, PlayerHost* host, ID3D11Device* device);
 void AppApplyStyle(float dpi);
 void AppFrame(const Fonts& fonts, float dpi);
 void AppOnPlayerMessage(const std::string& json);

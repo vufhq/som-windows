@@ -1,7 +1,7 @@
-// The playback side of som for Windows. The native app sends commands; this page drives the
-// official YouTube IFrame player through jume's @vufh/youtube-player (MusicController + Queue)
-// and reports state back. The player stays visible in the app's Now Playing panel.
-import { MusicController, Queue, YouTubePlayer } from './youtube-player.js';
+// The playback side of som for Windows. The app owns the queue and the catalog; it tells this page
+// which YouTube video to play and the page drives the official IFrame player through jume's
+// @vufh/youtube-player, reporting state back. The player stays visible in the app's sidebar tile.
+import { YouTubePlayer } from './youtube-player.js';
 
 const webview = window.chrome?.webview;
 const send = message => webview?.postMessage(message);
@@ -14,71 +14,42 @@ for (const level of ['warn', 'error']) {
   console[level] = (...args) => { original(...args); send({ ev: 'log', level, message: args.map(String).join(' ') }); };
 }
 
-let music = null;
-let tracks = [];
-
-function publishQueue(state) {
-  send({
-    ev: 'queue',
-    current: state.current?.id ?? '',
-    upcoming: state.upcoming.map(track => track.id).join(','),
-    shuffle: state.shuffle,
-    repeat: state.repeat,
-  });
-}
+let player = null;
+let volume = 0.8;
+let muted = false;
 
 function reportFailure(error) {
   send({ ev: 'error', code: error?.code ?? 'load_failed', message: String(error?.message ?? error) });
 }
 
-function init({ tracks: list = [], index = 0, volume = 0.8 }) {
-  if (music) return;
-  tracks = list;
+// The IFrame player is created with the first song, so an empty tile shows the idle card instead.
+function ensurePlayer() {
+  if (player) return player;
+  document.getElementById('idle').hidden = true;
   // Pass the element itself: a string here is handed to YT.Player as an element id, not a selector.
-  const player = new YouTubePlayer({ element: document.getElementById('player'), width: '100%', height: '100%', volume, playerVars: { playsinline: 1, rel: 0 } });
-  const queue = new Queue({ tracks });
-  music = new MusicController({ player, queue });
-
-  music.on('statechange', state => send({ ev: 'state', state }));
-  music.on('timeupdate', ({ currentTime, duration }) => send({ ev: 'time', t: currentTime, d: duration }));
-  music.on('trackchange', ({ track }) => send({ ev: 'track', id: track.id }));
-  music.on('queuechange', publishQueue);
-  music.on('volumechange', ({ volume, muted }) => send({ ev: 'volume', volume, muted }));
-  music.on('error', error => send({ ev: 'error', code: error.code, message: error.message }));
-  music.on('queueend', () => send({ ev: 'queueend' }));
-
-  // The IFrame player reports its own default volume on ready; restore the saved one after it.
-  player.ready().then(() => player.setVolume(volume)).catch(() => {});
-
-  const start = tracks[index] ?? tracks[0];
-  if (start) {
-    queue.jumpTo(start.id);
-    send({ ev: 'track', id: start.id });
-    player.load(start.id).catch(reportFailure);
-  }
-  publishQueue(queue.state);
+  player = new YouTubePlayer({ element: document.getElementById('player'), width: '100%', height: '100%', volume, playerVars: { playsinline: 1, rel: 0 } });
+  player.on('statechange', state => send({ ev: 'state', state }));
+  player.on('timeupdate', ({ currentTime, duration }) => send({ ev: 'time', t: currentTime, d: duration }));
+  player.on('volumechange', ({ volume: v, muted: m }) => send({ ev: 'volume', volume: v, muted: m }));
+  player.on('error', error => send({ ev: 'error', code: error.code, message: error.message }));
+  // The IFrame player reports its own default volume on ready; restore the app's after it.
+  player.ready().then(() => { player.setVolume(volume); if (muted) player.mute(); }).catch(reportFailure);
+  return player;
 }
 
 const commands = {
-  init,
-  play: ({ index }) => { const track = tracks[index]; if (track) music.play(track).catch(reportFailure); },
-  pause: () => music.pause(),
-  resume: () => {
-    if (music.player.getState() === 'ended') music.seek(0);
-    music.play().catch(reportFailure);
-  },
-  next: () => music.next().catch(reportFailure),
-  previous: () => music.previous().catch(reportFailure),
-  seek: ({ t }) => music.seek(t),
-  volume: ({ v }) => music.setVolume(v),
-  mute: ({ on }) => (on ? music.mute() : music.unmute()),
-  shuffle: ({ on }) => music.setShuffle(on),
-  repeat: ({ mode }) => music.setRepeat(mode),
+  init: ({ volume: v = 0.8, muted: m = false }) => { volume = v; muted = m; },
+  load: ({ videoId, autoplay = false }) => ensurePlayer().load(videoId, { autoplay }).catch(reportFailure),
+  play: () => player?.play(),
+  pause: () => player?.pause(),
+  seek: ({ t }) => player?.seek(t),
+  volume: ({ v }) => { volume = v; player?.setVolume(v); },
+  mute: ({ on }) => { muted = on; if (on) player?.mute(); else player?.unmute(); },
 };
 
 webview?.addEventListener('message', ({ data }) => {
   const command = commands[data?.cmd];
-  if (!command || (data.cmd !== 'init' && !music)) return;
+  if (!command) return;
   try {
     command(data);
   } catch (error) {

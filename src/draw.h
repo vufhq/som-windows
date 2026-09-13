@@ -7,7 +7,7 @@ namespace som::draw {
 
 enum class Icon {
   Play, Pause, Previous, Next, Shuffle, Repeat, RepeatOne, Heart, HeartFilled, Volume, VolumeMuted,
-  Home, Discover, Library, Search, Asterisk, ArrowUpRight,
+  Home, Discover, Library, Search, Asterisk, ArrowUpRight, ChevronLeft, ChevronRight, Queue,
   WinMinimize, WinMaximize, WinRestore, WinClose,
 };
 

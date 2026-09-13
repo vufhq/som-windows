@@ -2,36 +2,49 @@
 
 A native desktop preview of [som](https://som.vufh.dev), the lightweight music app. The interface is
 Dear ImGui on DirectX 11, drawn in som's own language: near-black grounds, one white ink at measured
-opacities, Inter, hairline borders, the orbital cover art and the fluid "s" mark.
+opacities, Inter, hairline borders and the fluid "s" mark.
 
-Playback goes through the **official YouTube IFrame player**, driven by jume's
-`@vufh/youtube-player` (`MusicController` + `Queue`) inside an embedded WebView2. The player is always
-visible in the Now Playing pane, never smaller than YouTube's 200 × 200 minimum. No audio is extracted,
-downloaded or hidden. The four demo songs are the website's; they belong to their rights holders and
-are not hosted by som.
+## What it does
+
+- **Real catalog.** Search, album pages, artist pages and charts come from Apple's
+  [iTunes Search API](https://performance-partners.apple.com/search-api) and the Apple Music RSS
+  charts (no key needed): real titles, artists, albums, artwork, track and disc numbers, lengths,
+  release dates, genres, explicit flags and copyright lines, for the storefront of your Windows region.
+- **Playback through the official YouTube player.** Each song is matched to its official YouTube
+  upload by som's API (`GET https://som.vufh.dev/api/match`, in the site repo), which runs jume's
+  ranked `@vufh/youtube-music` search with the YouTube key kept on the server. The app then plays that
+  video with jume's `@vufh/youtube-player` in an embedded WebView2. The player is a 200 × 200 tile in
+  the sidebar: always visible, never below YouTube's minimum. No audio is extracted, downloaded or
+  hidden.
+- **Your music.** Liked songs and recently played are kept with full metadata in
+  `%APPDATA%\som\library.json`; volume in `settings.ini`.
 
 ## How it fits together
 
 ```text
-ImGui UI (C++) ──JSON web messages──▶ web/player.js ──▶ @vufh/youtube-player ──▶ YouTube IFrame player
-      ▲                                      │
-      └──────── state, time, queue ──────────┘
+ImGui UI (C++)
+  ├─ catalog.cpp ── WinHTTP ──▶ itunes.apple.com, rss.applemarketingtools.com   (metadata, artwork)
+  ├─ player.cpp  ── WinHTTP ──▶ som.vufh.dev/api/match ──▶ YouTube Data API      (which video)
+  └─ player.cpp  ── web messages ──▶ web/player.js ──▶ YouTube IFrame player      (playback)
 ```
 
-- `src/main.cpp`: borderless Win32 window (snap, shadow, resize kept), DirectX 11, the render loop.
-  The loop draws at the refresh rate only while you interact, about 30 fps while music plays,
-  and otherwise sleeps.
-- `src/ui.cpp`: title bar, sidebar with search, Home / Discover / Library / Liked views, Now Playing
-  pane with the queue, and the transport bar.
-- `src/draw.cpp`: icons, the mark, cover art, waveform and type helpers, all vector.
-- `src/bridge.cpp`, `web/player.js`: the command/state protocol between the UI and the player page.
+- `src/main.cpp`: borderless Win32 window (snap, shadow and resize kept), DirectX 11, the render loop.
+  It draws at the refresh rate only while you interact, about 30 fps while music plays, and otherwise
+  sleeps.
+- `src/ui.cpp`: title bar, sidebar with search and the player tile, the Home / Search / Album /
+  Artist / Liked / Recently played views, the queue drawer, the song menu and the transport bar.
+- `src/catalog.cpp`: iTunes search, lookups and charts. `src/artwork.cpp`: artwork downloaded,
+  decoded with WIC and kept as GPU textures. `src/net.cpp`: WinHTTP on a small worker pool.
+- `src/player.cpp`: the queue (shuffle, repeat, play next), matching (with fallback to the next-best
+  upload when YouTube refuses to embed one) and the page protocol. `src/library.cpp`: liked and recent.
 - `src/webview.cpp`: WebView2 host. The page is served from a virtual `https://som-player.example`
   origin mapped to `web/`, so the YouTube embed gets a proper origin and referrer.
 
-Shortcuts: Space play/pause, ← → seek 5 s, Ctrl+← → previous/next, Ctrl+↑ ↓ volume, L like,
-Ctrl+F search, Enter play the selected row. Media keys work too.
+Set `SOM_API_BASE` to point the app at another deployment of the site (a preview, or `vercel dev`).
+The page and match results are logged to `%LOCALAPPDATA%\som\player.log`.
 
-Likes, volume and the last song are kept in `%APPDATA%\som\settings.ini`.
+Shortcuts: Space play/pause, ← → seek 5 s, Ctrl+← → previous/next, Ctrl+↑ ↓ volume, L like,
+Ctrl+F search, Alt+← → (or the mouse side buttons) back/forward, Esc closes the queue. Media keys work.
 
 ## Build
 
@@ -63,3 +76,6 @@ the WebView2 Runtime (it ships with Windows 11). It is unsigned, so SmartScreen 
 | Microsoft.Web.WebView2 SDK | 1.0.4191.47 | BSD-3-Clause (see `third_party/webview2/LICENSE.txt`) | `third_party/webview2` |
 | Inter | 4.1 | SIL Open Font License 1.1 | `third_party/inter` |
 | @vufh/youtube-player | 0.1.0 | MIT | `web/youtube-player.js`, vendored from the jume project (`packages/player/dist`) |
+
+Catalog data and artwork are Apple's, shown through the iTunes Search API; songs belong to their
+rights holders.
