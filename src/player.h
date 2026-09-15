@@ -12,7 +12,7 @@ class PlayerHost;
 
 // The queue and playback. Songs come from the catalog; each one is matched to its official YouTube
 // upload through som's API (/api/match) just before it plays, and the page (web/player.js) plays
-// that video in the visible YouTube player.
+// that video behind the native artwork and transport presentation.
 class Player {
 public:
   void Attach(PlayerHost* host, float volume);
@@ -24,6 +24,12 @@ public:
   void PlayNext(const Song& song);
   void AddToQueue(const Song& song);
   void JumpAhead(int count); // skip to the song `count` places ahead in Up Next
+  // Queue occurrence IDs remain stable when reordered, even for duplicate songs.
+  struct QueueItem { uint64_t id; Song song; };
+  std::vector<QueueItem> Queue() const;
+  void MoveQueued(uint64_t id, uint64_t beforeId); // zero means the end
+  void RemoveQueued(uint64_t id);
+  void PlayQueued(uint64_t id);
 
   void Toggle();
   void Pause();
@@ -79,6 +85,8 @@ private:
   std::string repeat_ = "off";
   std::vector<Song> songs_;
   std::vector<int> order_;
+  std::vector<uint64_t> queueIds_;
+  uint64_t nextQueueId_ = 1;
   int pos_ = -1;
   bool autoplay_ = false;
   int64_t loadedSong_ = 0, startedSong_ = 0;

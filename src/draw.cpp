@@ -309,11 +309,13 @@ void Cover(ImDrawList* dl, ImVec2 p, float s, int index, float rounding, float t
 }
 
 void Waveform(ImDrawList* dl, ImVec2 left, float height, float barWidth, float gap, int bars, float time, bool playing, ImU32 col) {
-  static const float phase[] = {0.00f, 0.35f, 0.70f, 0.15f, 0.55f, 0.90f, 0.25f, 0.62f, 0.05f, 0.45f, 0.80f, 0.30f};
   for (int i = 0; i < bars; ++i) {
+    // The demo varies both the resting bar heights and the animation period per bar.
+    const float baseHeight = height * (8 + (i * 7) % 19) / 26.0f;
+    const float period = 0.8f + (i % 4) * 0.23f;
     float scale = 0.35f;
-    if (playing) scale = 0.35f + 0.65f * (1 - std::cos((time + phase[i % 12]) * 2 * kPi)) / 2;
-    const float h = std::max(barWidth, height * scale);
+    if (playing) scale = 0.35f + 0.65f * (1 - std::cos((time + i * 0.17f) * 2 * kPi / period)) / 2;
+    const float h = std::max(barWidth, baseHeight * scale);
     const float x = left.x + i * (barWidth + gap);
     dl->AddRectFilled({x, left.y - h / 2}, {x + barWidth, left.y + h / 2}, col, barWidth / 2);
   }

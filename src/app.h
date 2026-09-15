@@ -33,8 +33,6 @@ void AppOnMediaKey(int appCommand);
 void AppShutdown();
 
 const Chrome& AppChrome();
-// Where the official YouTube player must sit this frame, in client pixels. It is always on screen.
-RECT AppPlayerRect();
 // How long the render loop may sleep between frames once input has settled: 0 while something
 // animates, a relaxed rate while only playback moves, and a long wait when nothing does.
 int AppIdleWaitMs();

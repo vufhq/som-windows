@@ -1,4 +1,4 @@
-// The som interface: title bar, sidebar (search, navigation and the YouTube player tile), catalog
+// The som interface: title bar, sidebar (search, navigation and now-playing artwork), catalog
 // views (Home, Search, Album, Artist, Liked, Recently played), the queue drawer and the transport.
 // Immediate mode throughout; every surface is drawn with ImDrawList over invisible hit areas.
 #define IMGUI_DEFINE_MATH_OPERATORS
@@ -48,7 +48,6 @@ struct State {
   Player player;
   Settings settings;
   Chrome chrome;
-  RECT playerRect{};
   Route route;
   std::vector<Route> back, forward;
   bool scrollTop = false;
@@ -57,6 +56,10 @@ struct State {
   bool searchActive = false, focusSearch = false;
   int64_t selected = 0;
   bool topExpanded = false, searchExpanded = false, queueOpen = false;
+  bool lyricsOpen = false;
+  int64_t lyricsSongId = 0;
+  bool lyricsFollow = true;
+  double lyricsLastTime = 0;
   int64_t playAlbumWhenLoaded = 0;
   bool openMenu = false;
   Song menuSong;
@@ -255,10 +258,10 @@ bool Slider(ImDrawList* dl, const char* id, ImVec2 a, float width, float& value,
   released = ImGui::IsItemDeactivated();
   if (h.held) value = std::clamp((ImGui::GetMousePos().x - a.x) / width, 0.0f, 1.0f);
   const float grow = Anim(ImGui::GetID((std::string(id) + "#grow").c_str()), (h.hovered || h.held) ? 1.0f : 0.0f);
-  const float t = S(2) + S(2) * grow;
+  const float t = S(2);
   dl->AddRectFilled({a.x, a.y - t / 2}, {a.x + width, a.y + t / 2}, Ink(ink::kTrack), t);
   dl->AddRectFilled({a.x, a.y - t / 2}, {a.x + width * value, a.y + t / 2}, Ink(ink::kStrong), t);
-  if (grow > 0.01f) dl->AddCircleFilled({a.x + width * value, a.y}, S(5.5f) * grow, Ink(1), 24);
+  if (grow > 0.01f) dl->AddCircleFilled({a.x + width * value, a.y}, S(4), Ink(grow), 24);
   return h.held;
 }
 
@@ -373,18 +376,30 @@ void Sidebar(ImDrawList* dl, const Fonts& f, ImVec2 min, ImVec2 max) {
     y += S(38);
   }
 
-  // The official YouTube player: always on screen, never below YouTube's 200x200 minimum.
-  const float tile = S(200);
+  // The demo's artwork-first presentation. Reserve the label and metadata before sizing the cover
+  // so the now-playing block stays below navigation at the minimum window height, too.
+  const float tile = std::max(S(64), std::min(S(200), max.y - y - S(116)));
   const float tx = min.x + std::floor((max.x - min.x - tile) / 2);
-  const float ty = max.y - S(40) - tile;
+  const float ty = max.y - S(88) - tile;
   const float cap = Fs(f.caption);
-  draw::TextTracked(dl, f.caption, cap, {tx, ty - S(22)}, Ink(ink::kGhost), "NOW PLAYING", cap * 0.11f);
-  const float vw = draw::TrackedWidth(f.caption, cap, "VIA YOUTUBE", cap * 0.11f);
-  draw::TextTracked(dl, f.caption, cap, {tx + tile - vw, ty - S(22)}, Ink(ink::kGhost), "VIA YOUTUBE", cap * 0.11f);
-  dl->AddRectFilled({tx - S(1), ty - S(1)}, {tx + tile + S(1), ty + tile + S(1)}, theme::kSurface, S(8));
-  dl->AddRect({tx - S(1), ty - S(1)}, {tx + tile + S(1), ty + tile + S(1)}, Ink(ink::kBorder), S(8), 0, S(1));
-  g.playerRect = {(LONG)std::round(tx), (LONG)std::round(ty), (LONG)std::round(tx + tile), (LONG)std::round(ty + tile)};
-  dl->AddText(f.detail, Fs(f.detail), {tx, max.y - S(26)}, Ink(0.22f), "som preview " SOM_VERSION " \xC2\xB7 catalog by Apple");
+  draw::TextTracked(dl, f.caption, cap, {x + S(4), ty - S(24)}, Ink(ink::kMuted), "NOW PLAYING", cap * 0.11f);
+  const Song* current = g.player.Current();
+  if (current) Art(dl, current->artwork, current->albumId, {tx, ty}, tile, S(5));
+  else draw::Cover(dl, {tx, ty}, tile, 0, S(5), -1);
+
+  const float infoY = ty + tile + S(15);
+  const float textX = x + S(4), textW = w - S(64);
+  if (current) {
+    if (LinkText(dl, "##nowtitle", f.medium, Fs(f.medium), {textX, infoY}, current->title, textW, 0.93f) && current->albumId)
+      Go({View::Album, current->albumId});
+    if (LinkText(dl, "##nowartist", f.detail, Fs(f.detail), {textX, infoY + S(22)}, current->artist, textW, 0.592f) && current->artistId)
+      Go({View::Artist, current->artistId});
+  } else {
+    dl->AddText(f.medium, Fs(f.medium), {textX, infoY}, Ink(0.93f), "Not playing");
+    dl->AddText(f.detail, Fs(f.detail), {textX, infoY + S(22)}, Ink(0.592f), "Pick a song to start.");
+  }
+  draw::Waveform(dl, {x + w - S(50), infoY + S(16)}, S(26), S(2), S(2), 12, Time(), Playing(), Ink(0.75f));
+  dl->AddText(f.caption, cap, {textX, max.y - S(21)}, Ink(0.333f), "som preview " SOM_VERSION);
 }
 
 // --- Content building blocks -------------------------------------------------------------------
@@ -403,16 +418,49 @@ void NavArrows(ImDrawList* dl, Layout& l) {
   }
 }
 
-void Header(ImDrawList* dl, const Fonts& f, Layout& l, const char* title, const char* subtitle) {
+void WelcomeHeading(ImDrawList* dl, const Fonts& f, Layout& l) {
+  const std::string greeting = std::string(Greeting()) + ", Guest";
+  const ImVec2 pos{l.x, l.y};
+  const float size = Fs(f.title);
+  const float width = std::min(l.w, draw::TextWidth(f.title, size, greeting.c_str()));
+  const int firstVertex = dl->VtxBuffer.Size;
+  draw::TextEllipsis(dl, f.title, size, pos, Ink(0.733f), greeting.c_str(), l.w);
+
+  // A soft 120-degree silver highlight, clipped to the glyphs like background-clip: text.
+  // Only request animation frames while the heading is visible and the sweep is moving.
+  BOOL animations = TRUE;
+  SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
+  if (animations && dl->VtxBuffer.Size > firstVertex) {
+    const float phase = (float)std::fmod(ImGui::GetTime(), 5.0);
+    if (phase < 2.5f) {
+      g.animating = true;
+      const float band = std::max(S(48), width * 0.3f);
+      const float center = -band - size + (width + 2 * band + size) * (phase / 2.5f);
+      for (int i = firstVertex; i < dl->VtxBuffer.Size; ++i) {
+        ImDrawVert& v = dl->VtxBuffer[i];
+        const float projected = v.pos.x - pos.x - (v.pos.y - pos.y) * 0.57735f;
+        const float t = std::clamp(1.0f - std::fabs(projected - center) / band, 0.0f, 1.0f);
+        v.col = Ink(0.733f + 0.267f * t * t * (3.0f - 2.0f * t));
+      }
+    }
+  }
+  l.y += size + S(12);
+}
+
+void Header(ImDrawList* dl, const Fonts& f, Layout& l, const char* title, const char* subtitle, bool welcome = false) {
   NavArrows(dl, l);
-  const char* greeting = Greeting();
-  const float gw = draw::TextWidth(f.detail, Fs(f.detail), greeting);
-  dl->AddText(f.detail, Fs(f.detail), {l.x + l.w - gw - S(24), l.y + (S(30) - Fs(f.detail)) / 2}, Ink(0.6f), greeting);
-  draw::DrawIcon(dl, Icon::Asterisk, {l.x + l.w - S(7), l.y + S(15)}, S(13), Ink(ink::kMuted));
+  if (!welcome) {
+    const char* greeting = Greeting();
+    const float gw = draw::TextWidth(f.detail, Fs(f.detail), greeting);
+    dl->AddText(f.detail, Fs(f.detail), {l.x + l.w - gw - S(24), l.y + (S(30) - Fs(f.detail)) / 2}, Ink(0.6f), greeting);
+    draw::DrawIcon(dl, Icon::Asterisk, {l.x + l.w - S(7), l.y + S(15)}, S(13), Ink(ink::kMuted));
+  }
   l.y += S(50);
+  if (welcome) WelcomeHeading(dl, f, l);
   if (title) {
-    draw::TextEllipsis(dl, f.title, Fs(f.title), {l.x, l.y}, Ink(1), title, l.w);
-    l.y += Fs(f.title) + S(6);
+    ImFont* titleFont = welcome ? f.heading : f.title;
+    draw::TextEllipsis(dl, titleFont, Fs(titleFont), {l.x, l.y}, Ink(1), title, l.w);
+    l.y += Fs(titleFont) + S(6);
   }
   if (subtitle) {
     dl->AddText(f.body, Fs(f.body), {l.x, l.y}, Ink(ink::kSecondary), subtitle);
@@ -663,12 +711,19 @@ void ArtistChips(ImDrawList* dl, const Fonts& f, Layout& l, const std::vector<Ar
 // --- Views -------------------------------------------------------------------------------------
 
 void HomeView(ImDrawList* dl, const Fonts& f, Layout& l) {
-  Header(dl, f, l, "Listen now", nullptr);
+  Header(dl, f, l, nullptr, nullptr, true);
 
   const std::vector<Song> recent = library::Recent();
   if (!recent.empty()) {
     if (SectionTitle(dl, f, l, "Recently played", nullptr, "See all")) Go({View::Recent});
     SongShelf(dl, f, l, "recent", recent);
+  }
+  std::vector<Album> recentAlbums = library::RecentAlbums();
+  if (!recentAlbums.empty()) {
+    if (SectionTitle(dl, f, l, "Recently played albums", nullptr, "See all")) Go({View::Recent});
+    const int cols = std::max(2, (int)((l.w + S(22)) / S(198)));
+    if (recentAlbums.size() > (size_t)cols) recentAlbums.resize(cols);
+    AlbumGrid(dl, f, l, "recentalbums", recentAlbums);
   }
 
   const Charts& top = catalog::GetTop();
@@ -834,7 +889,28 @@ void ArtistView(ImDrawList* dl, const Fonts& f, Layout& l, int64_t id) {
   if (page.state != Load::Ready) { Skeleton(dl, l, 6); return; }
   const ArtistPage p = page;
 
-  // iTunes has no artist photos, so the artist gets a quiet monogram.
+  // Build a wide artist banner from their releases; no artist-photo API is required.
+  const float bannerH = S(210);
+  const ImVec2 bannerMin{l.x, l.y}, bannerMax{l.x + l.w, l.y + bannerH};
+  dl->AddRectFilled(bannerMin, bannerMax, theme::kSurface2, S(12));
+  dl->PushClipRect(bannerMin, bannerMax, true);
+  const int covers = std::min(4, (int)p.albums.size());
+  for (int i = 0; i < covers; ++i) {
+    const float tileW = l.w / covers;
+    const float side = std::max(tileW, bannerH);
+    float fade = 0;
+    if (const ImTextureID texture = artwork::Get(p.albums[i].artwork, side, &fade)) {
+      const ImVec2 uv{(1 - tileW / side) / 2, (1 - bannerH / side) / 2};
+      dl->AddImage(texture, {l.x + i * tileW, l.y}, {l.x + (i + 1) * tileW, l.y + bannerH},
+                   uv, {1 - uv.x, 1 - uv.y}, Ink(fade));
+    }
+  }
+  dl->AddRectFilledMultiColor(bannerMin, bannerMax, IM_COL32(5, 5, 5, 50), IM_COL32(5, 5, 5, 50),
+                             IM_COL32(5, 5, 5, 245), IM_COL32(5, 5, 5, 245));
+  dl->PopClipRect();
+  l.y += bannerH - S(36);
+
+  // Keep the monogram and identity legible over the banner's dark lower edge.
   const float r = S(62);
   const ImVec2 c{l.x + r, l.y + r};
   dl->AddCircleFilled(c, r, theme::kSurface2, 64);
@@ -920,6 +996,12 @@ void MainContent(const Fonts& f, ImVec2 min, ImVec2 max) {
     case View::Recent: {
       const std::vector<Song> recent = library::Recent();
       CollectionView(dl, f, l, "Recently played", recent, "Nothing played yet", "Songs you listen to show up here.");
+      const std::vector<Album> albums = library::RecentAlbums();
+      if (!albums.empty()) {
+        l.y += S(32);
+        SectionTitle(dl, f, l, "Recently played albums", nullptr, nullptr);
+        AlbumGrid(dl, f, l, "recentalbums", albums);
+      }
       break;
     }
   }
@@ -930,6 +1012,155 @@ void MainContent(const Fonts& f, ImVec2 min, ImVec2 max) {
 }
 
 // --- Queue drawer ------------------------------------------------------------------------------
+
+void KaraokeLyrics(const Fonts& f, const LyricsPage& lyrics, float width, bool motion) {
+  const double now = g.player.DisplayTime();
+  const int active = catalog::ActiveLyricLine(lyrics.lines, now);
+  const float viewport = ImGui::GetWindowHeight();
+  const ImVec2 origin = ImGui::GetCursorScreenPos();
+  const float textWidth = std::max(S(1), width - S(36));
+  const float size = Fs(f.heading);
+  const ImVec2 mouse = ImGui::GetIO().MousePos;
+  if (ImGui::IsWindowHovered() && (ImGui::GetIO().MouseWheel != 0 ||
+      (ImGui::IsMouseDown(ImGuiMouseButton_Left) && mouse.x > ImGui::GetWindowPos().x + width)))
+    g.lyricsFollow = false;
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  float y = viewport * 0.3f, target = 0;
+  for (int i = 0; i < (int)lyrics.lines.size(); ++i) {
+    const LyricLine& line = lyrics.lines[i];
+    const char* text = line.text.empty() ? "\xE2\x80\xA2 \xE2\x80\xA2 \xE2\x80\xA2" : line.text.c_str();
+    const ImVec2 measured = f.heading->CalcTextSizeA(size, FLT_MAX, textWidth, text);
+    const float height = measured.y + S(32);
+    const ImVec2 pos{origin.x, origin.y + y};
+    const bool current = i == active;
+    if (current) target = y + height / 2 - viewport * 0.38f;
+    if (ImGui::IsRectVisible(pos, {pos.x + width, pos.y + height})) {
+      ImGui::PushID(i);
+      ImGui::SetCursorScreenPos(pos);
+      if (ImGui::InvisibleButton("##lyricline", {width, height}, ImGuiButtonFlags_EnableNav) && g.player.Loaded()) {
+        g.player.Seek(line.time);
+        g.lyricsFollow = true;
+      }
+      const bool hovered = ImGui::IsItemHovered();
+      if (hovered && g.player.Loaded()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+      if (current || hovered) {
+        dl->AddRectFilled(pos, pos + ImVec2(width, height - S(6)), Ink(current ? 0.07f : 0.035f), S(12));
+        if (current) {
+          dl->AddRect(pos, pos + ImVec2(width, height - S(6)), Ink(0.10f), S(12));
+          dl->AddRectFilled(pos + ImVec2(S(4), S(17)), pos + ImVec2(S(6), height - S(23)), Ink(0.8f), S(1));
+        }
+      }
+      const ImVec2 textPos = pos + ImVec2(S(18), S(13));
+      const int first = dl->VtxBuffer.Size;
+      dl->AddText(f.heading, size, textPos, Ink(current ? 1.0f : hovered ? 0.7f : 0.42f), text, nullptr, textWidth);
+      if (current && motion && !line.text.empty()) {
+        // LRCLIB gives line timestamps, so the within-line sweep is interpolated, not word timing.
+        const double end = i + 1 < (int)lyrics.lines.size() ? lyrics.lines[i + 1].time
+            : std::max(line.time + 1.0, std::min(g.player.Duration(), line.time + 8.0));
+        const float progress = (float)std::clamp((now - line.time) / std::max(0.1, end - line.time), 0.0, 1.0);
+        const float rows = std::max(1.0f, std::round(measured.y / size));
+        for (int v = first; v < dl->VtxBuffer.Size; ++v) {
+          ImDrawVert& vertex = dl->VtxBuffer[v];
+          const float row = std::clamp(std::floor((vertex.pos.y - textPos.y) / size), 0.0f, rows - 1);
+          const float span = rows == 1 ? std::max(1.0f, measured.x) : textWidth;
+          const float along = (row + std::clamp((vertex.pos.x - textPos.x) / span, 0.0f, 1.0f)) / rows;
+          const float lit = std::clamp((progress - along) * 14.0f + 0.5f, 0.0f, 1.0f);
+          vertex.col = Ink(0.55f + 0.45f * lit);
+        }
+      }
+      ImGui::PopID();
+    }
+    y += height;
+  }
+  ImGui::SetCursorScreenPos({origin.x, origin.y + y});
+  ImGui::Dummy({width, viewport * 0.5f});
+  if (g.lyricsFollow) {
+    target = std::clamp(target, 0.0f, std::max(0.0f, y - viewport * 0.5f));
+    const float scroll = ImGui::GetScrollY();
+    const bool snap = !motion || std::fabs(now - g.lyricsLastTime) > 1.5;
+    const float next = snap ? target : scroll + (target - scroll) * (1 - std::exp(-9.0f * ImGui::GetIO().DeltaTime));
+    ImGui::SetScrollY(std::fabs(target - next) < S(0.5f) ? target : next);
+    if (motion && std::fabs(target - next) >= S(0.5f)) g.animating = true;
+  }
+  g.lyricsLastTime = now;
+}
+
+void LyricsDrawer(const Fonts& f, ImVec2 min, ImVec2 max) {
+  if (!g.lyricsOpen) return;
+  min += ImVec2(S(14), S(14));
+  max -= ImVec2(S(14), S(14));
+  const float w = std::min(S(420), max.x - min.x);
+  const ImVec2 a{max.x - w, min.y};
+  ImGui::SetCursorScreenPos(a);
+  ImGui::BeginChild("##lyrics", {w, max.y - min.y}, ImGuiChildFlags_None,
+                    ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoScrollbar);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const Song* song = g.player.Current();
+  const float radius = S(18);
+  dl->AddRectFilled(a, max, IM_COL32(12, 14, 18, 246), radius);
+  if (song) {
+    float fade = 0;
+    if (const ImTextureID art = artwork::Get(song->artwork, S(64), &fade)) {
+      // Magnify a small patch into a diffused album-colour wash beneath the glass.
+      dl->AddImageRounded(art, a, max, {0.46f, 0.46f}, {0.54f, 0.54f}, Ink(0.22f * fade), radius);
+    }
+  }
+  dl->AddRectFilled(a, max, IM_COL32(8, 10, 14, 120), radius);
+  dl->AddRectFilled(a + ImVec2(S(1), S(1)), {max.x - S(1), a.y + S(101)}, Ink(0.025f), radius);
+  dl->AddRect(a, max, Ink(0.14f), radius);
+  dl->AddLine({a.x + radius, a.y + S(1)}, {max.x - radius, a.y + S(1)}, Ink(0.18f));
+  const float x = a.x + S(24), width = w - S(48);
+  dl->AddText(f.heading, Fs(f.heading), {x, a.y + S(24)}, Ink(1), "Lyrics");
+  if (IconButton(dl, "##lyricsclose", Icon::WinClose, {max.x - S(28), a.y + S(34)}, S(28), S(10), 0.6f))
+    g.lyricsOpen = false;
+  if (song) {
+    draw::TextEllipsis(dl, f.medium, Fs(f.medium), {x, a.y + S(58)}, Ink(0.93f), song->title.c_str(), width);
+    draw::TextEllipsis(dl, f.detail, Fs(f.detail), {x, a.y + S(80)}, Ink(ink::kSecondary), song->artist.c_str(), width);
+  }
+  ImGui::SetCursorScreenPos({x, a.y + S(112)});
+  ImGui::BeginChild("##lyricstext", {width, std::max(S(1), max.y - a.y - S(162))});
+  const int64_t id = song ? song->id : 0;
+  if (g.lyricsSongId != id) {
+    ImGui::SetScrollY(0);
+    g.lyricsSongId = id;
+    g.lyricsFollow = true;
+    g.lyricsLastTime = -100;
+  }
+  BOOL motion = TRUE;
+  SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &motion, 0);
+  bool synced = false;
+  ImGui::PushFont(f.body);
+  ImGui::PushTextWrapPos(0);
+  if (!song) ImGui::TextUnformatted("Play a song to see its lyrics.");
+  else {
+    const LyricsPage& lyrics = catalog::GetLyrics(*song);
+    if (lyrics.state == Load::Loading) ImGui::TextUnformatted("Finding lyrics...");
+    else if (lyrics.state == Load::Failed) {
+      ImGui::TextUnformatted("Lyrics couldn't load. Check your connection and try again.");
+      ImGui::Spacing();
+      if (ImGui::Button("Retry", {S(80), S(32)})) catalog::RetryLyrics(id);
+    } else if (lyrics.instrumental) ImGui::TextUnformatted("Instrumental — no lyrics.");
+    else if (!lyrics.lines.empty()) {
+      synced = true;
+      KaraokeLyrics(f, lyrics, std::max(S(1), ImGui::GetContentRegionAvail().x), motion != FALSE);
+    }
+    else if (lyrics.text.empty()) ImGui::TextUnformatted("Lyrics aren't available for this song yet.");
+    else {
+      ImGui::TextDisabled("Timed lyrics unavailable");
+      ImGui::Dummy({1, S(16)});
+      ImGui::TextUnformatted(lyrics.text.c_str());
+    }
+  }
+  ImGui::PopTextWrapPos();
+  ImGui::PopFont();
+  ImGui::EndChild();
+  if (LinkText(dl, "##lyricssource", f.detail, Fs(f.detail), {x, max.y - S(27)}, "Lyrics by LRCLIB", S(120), ink::kSecondary))
+    OpenUrl("https://lrclib.net");
+  if (synced && LinkText(dl, "##lyricsfollow", f.detail, Fs(f.detail), {max.x - S(143), max.y - S(27)},
+                        g.lyricsFollow ? "Following lyrics" : "Resume live lyrics", S(120), g.lyricsFollow ? 0.7f : 1.0f))
+    g.lyricsFollow = !g.lyricsFollow;
+  ImGui::EndChild();
+}
 
 void QueueDrawer(const Fonts& f, ImVec2 min, ImVec2 max) {
   const float open = Anim(ImGui::GetID("##queueopen"), g.queueOpen ? 1.0f : 0.0f, 16.0f);
@@ -950,23 +1181,70 @@ void QueueDrawer(const Fonts& f, ImVec2 min, ImVec2 max) {
   y += Fs(f.heading) + S(6);
   const char* mode = g.player.Repeat() == "one" ? "Repeating this song" : g.player.Shuffle() ? "Shuffled" : g.player.Repeat() == "all" ? "Repeating the queue" : "Playing in order";
   dl->AddText(f.detail, Fs(f.detail), {x, y}, Ink(ink::kFaint), mode);
+  y += Fs(f.detail) + S(8);
+  dl->AddText(f.detail, Fs(f.detail), {x, y}, Ink(ink::kSecondary), "Drag to reorder. Click \xC3\x97 to remove.");
   y += Fs(f.detail) + S(22);
 
-  auto row = [&](const Song& s, const char* id, bool current) {
+  const auto upcoming = g.player.Queue();
+  uint64_t removeId = 0, moveId = 0, beforeId = 0, playId = 0;
+  auto row = [&](const Song& s, const char* id, bool current, int index = -1) {
+    const uint64_t entryId = current ? 0 : upcoming[index].id;
     const ImVec2 ra{x - S(8), y}, rb{x + cw + S(8), y + S(54)};
-    const Hit hit = HitArea(id, ra, rb - ra);
+    const Hit hit = HitArea(id, ra, {rb.x - ra.x - (current ? 0 : S(30)), rb.y - ra.y});
+    if (!current && ImGui::BeginDragDropSource()) {
+      ImGui::SetDragDropPayload("SOM_QUEUE", &entryId, sizeof entryId);
+      ImGui::TextUnformatted(s.title.c_str());
+      ImGui::TextUnformatted(s.artist.c_str());
+      ImGui::EndDragDropSource();
+    }
+    if (!current && ImGui::BeginDragDropTarget()) {
+      if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("SOM_QUEUE", ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect)) {
+        const bool after = ImGui::GetIO().MousePos.y >= y + S(27);
+        const float lineY = after ? rb.y : ra.y;
+        dl->AddLine({ra.x, lineY}, {rb.x, lineY}, Ink(0.9f), S(2));
+        if (payload->IsDelivery() && payload->DataSize == sizeof(uint64_t)) {
+          moveId = *static_cast<const uint64_t*>(payload->Data);
+          beforeId = after ? (index + 1 < (int)upcoming.size() ? upcoming[index + 1].id : 0) : entryId;
+        }
+      }
+      ImGui::EndDragDropTarget();
+    }
     if (current || hit.hover > 0.001f) dl->AddRectFilled(ra, rb, Ink(current ? ink::kActive : ink::kHover * hit.hover), S(8));
-    Art(dl, s.artwork, s.albumId, {x, y + S(8)}, S(38), S(4));
-    const float tw = cw - S(52) - S(44);
-    draw::TextEllipsis(dl, current ? f.medium : f.body, Fs(f.body), {x + S(50), y + S(9)}, Ink(current ? 1.0f : 0.93f), s.title.c_str(), tw);
-    draw::TextEllipsis(dl, f.detail, Fs(f.detail), {x + S(50), y + S(29)}, Ink(ink::kSecondary), s.artist.c_str(), tw);
+    const float artX = x + (current ? 0 : S(14));
+    if (!current) {
+      for (int dot = 0; dot < 3; ++dot) {
+        dl->AddCircleFilled({x - S(2), y + S(21.0f + dot * 6.0f)}, S(1), Ink(ink::kSecondary));
+        dl->AddCircleFilled({x + S(3), y + S(21.0f + dot * 6.0f)}, S(1), Ink(ink::kSecondary));
+      }
+    }
+    Art(dl, s.artwork, s.albumId, {artX, y + S(8)}, S(38), S(4));
+    const float tw = x + cw - S(38) - (artX + S(50));
+    draw::TextEllipsis(dl, current ? f.medium : f.body, Fs(f.body), {artX + S(50), y + S(9)}, Ink(current ? 1.0f : 0.93f), s.title.c_str(), tw);
+    draw::TextEllipsis(dl, f.detail, Fs(f.detail), {artX + S(50), y + S(29)}, Ink(ink::kSecondary), s.artist.c_str(), tw);
     if (current && Playing()) draw::Waveform(dl, {x + cw - S(20), y + S(27)}, S(12), S(1.5f), S(1.5f), 4, Time(), true, Ink(0.85f));
-    else {
+    else if (current) {
       const std::string time = Clock(s.durationMs / 1000.0);
       const float tww = draw::TextWidth(f.detail, Fs(f.detail), time.c_str());
       dl->AddText(f.detail, Fs(f.detail), {x + cw - tww, y + (S(54) - Fs(f.detail)) / 2}, Ink(ink::kMuted), time.c_str());
     }
-    if (hit.rightClicked) OpenSongMenu(s);
+    if (!current) {
+      if (IconButton(dl, "##remove", Icon::WinClose, {x + cw - S(7), y + S(27)}, S(28), S(10), ink::kSecondary)) removeId = entryId;
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Remove from queue");
+      if (hit.rightClicked) ImGui::OpenPopup("##queueactions");
+      if (ImGui::BeginPopup("##queueactions")) {
+        if (ImGui::MenuItem("Play now")) playId = entryId;
+        if (ImGui::MenuItem("Move up", nullptr, false, index > 0)) {
+          moveId = entryId; beforeId = upcoming[index - 1].id;
+        }
+        if (ImGui::MenuItem("Move down", nullptr, false, index + 1 < (int)upcoming.size())) {
+          moveId = entryId; beforeId = index + 2 < (int)upcoming.size() ? upcoming[index + 2].id : 0;
+        }
+        if (ImGui::MenuItem("Remove from queue")) removeId = entryId;
+        ImGui::Separator();
+        if (ImGui::MenuItem("Song options...")) OpenSongMenu(s);
+        ImGui::EndPopup();
+      }
+    } else if (hit.rightClicked) OpenSongMenu(s);
     y += S(56);
     return hit.pressed;
   };
@@ -979,20 +1257,21 @@ void QueueDrawer(const Fonts& f, ImVec2 min, ImVec2 max) {
     row(copy, "##queuecurrent", true);
     y += S(14);
   }
-  const std::vector<const Song*> next = g.player.UpNext(100);
   draw::TextTracked(dl, f.caption, cap, {x, y}, Ink(ink::kGhost), "NEXT", cap * 0.11f);
   y += cap + S(10);
-  if (next.empty()) {
-    dl->AddText(f.detail, Fs(f.detail), {x, y}, Ink(ink::kFaint), "Nothing queued. Play a list, or right-click a song.");
+  if (upcoming.empty()) {
+    dl->AddText(f.detail, Fs(f.detail), {x, y}, Ink(ink::kSecondary), "Nothing queued. Right-click a song to add it.");
     y += S(30);
   }
-  std::vector<Song> upcoming;
-  for (const Song* s : next) upcoming.push_back(*s);
   for (size_t i = 0; i < upcoming.size(); ++i) {
-    ImGui::PushID((int)i);
-    if (row(upcoming[i], "##queuerow", false)) g.player.JumpAhead((int)i + 1);
+    ImGui::PushID(std::to_string(upcoming[i].id).c_str());
+    if (row(upcoming[i].song, "##queuerow", false, (int)i)) playId = upcoming[i].id;
     ImGui::PopID();
   }
+  // Apply edits after drawing the snapshot, so a click never invalidates another row.
+  if (removeId) g.player.RemoveQueued(removeId);
+  if (moveId) g.player.MoveQueued(moveId, beforeId);
+  if (playId) g.player.PlayQueued(playId);
   ImGui::SetCursorScreenPos({origin.x, y});
   ImGui::Dummy({1, S(20)});
   ImGui::EndChild();
@@ -1078,16 +1357,16 @@ void Transport(ImDrawList* dl, const Fonts& f, ImVec2 min, ImVec2 max) {
     dl->AddText(f.detail, Fs(f.detail), {tx, coverP.y + S(31)}, Ink(ink::kFaint), "Pick a song to start.");
   }
 
-  // Centre: transport controls over the progress bar.
-  const float cy = min.y + S(32);
+  // The demo places the hairline progress bar and time labels above its transport controls.
+  const float cy = min.y + S(65);
   const bool has = current != nullptr;
   if (IconButton(dl, "##shuffle", Icon::Shuffle, {cx - S(104), cy}, S(34), S(17), ink::kSecondary, g.player.Shuffle(), has)) g.player.ToggleShuffle();
   if (IconButton(dl, "##prev", Icon::Previous, {cx - S(54), cy}, S(36), S(19), ink::kBody, false, has)) g.player.Previous();
   {
     const Hit h = HitArea("##play", {cx - S(21), cy - S(21)}, {S(42), S(42)});
-    const float r = S(20) * (h.held ? 0.93f : 1.0f + 0.05f * h.hover);
+    const float r = S(19) * (h.held ? 0.93f : 1.0f + 0.05f * h.hover);
     dl->AddCircleFilled({cx, cy}, r, Ink(has ? 1.0f : 0.25f), 40);
-    draw::DrawIcon(dl, playing ? Icon::Pause : Icon::Play, {cx + (playing ? 0 : S(1)), cy}, S(17) * r / S(20), theme::kOnInk);
+    draw::DrawIcon(dl, playing ? Icon::Pause : Icon::Play, {cx + (playing ? 0 : S(1)), cy}, S(17) * r / S(19), theme::kOnInk);
     if (g.player.Matching()) {
       // Looking up the song's YouTube upload.
       const float t = Time() * 5.0f;
@@ -1101,9 +1380,8 @@ void Transport(ImDrawList* dl, const Fonts& f, ImVec2 min, ImVec2 max) {
   if (IconButton(dl, "##repeat", g.player.Repeat() == "one" ? Icon::RepeatOne : Icon::Repeat, {cx + S(104), cy}, S(34), S(17), ink::kSecondary, g.player.Repeat() != "off", has))
     g.player.CycleRepeat();
 
-  const float py = min.y + S(66);
-  const float timeW = S(44);
-  const float barX = cx - cw / 2 + timeW, barW = cw - 2 * timeW;
+  const float py = min.y + S(17);
+  const float barX = cx - cw / 2, barW = cw;
   const double duration = std::max(1.0, g.player.Duration());
   float fraction = g.seeking ? g.seekFraction : (float)(g.player.DisplayTime() / duration);
   bool released = false;
@@ -1111,14 +1389,26 @@ void Transport(ImDrawList* dl, const Fonts& f, ImVec2 min, ImVec2 max) {
   if (g.seeking) g.seekFraction = fraction;
   if (released && g.player.Loaded()) g.player.Seek(fraction * duration);
   const std::string elapsed = Clock(fraction * duration), total = has ? Clock(duration) : "0:00";
-  const float ew = draw::TextWidth(f.detail, Fs(f.detail), elapsed.c_str());
-  dl->AddText(f.detail, Fs(f.detail), {barX - S(12) - ew, py - Fs(f.detail) / 2}, Ink(ink::kMuted), elapsed.c_str());
-  dl->AddText(f.detail, Fs(f.detail), {barX + barW + S(12), py - Fs(f.detail) / 2}, Ink(ink::kMuted), total.c_str());
+  const float tw = draw::TextWidth(f.caption, Fs(f.caption), total.c_str());
+  dl->AddText(f.caption, Fs(f.caption), {barX, py + S(9)}, Ink(0.396f), elapsed.c_str());
+  dl->AddText(f.caption, Fs(f.caption), {barX + barW - tw, py + S(9)}, Ink(0.396f), total.c_str());
 
   // Right: queue and volume.
   const float vw = S(104);
   const float vx = W - S(30) - vw, vy = (min.y + max.y) / 2;
-  if (IconButton(dl, "##queue", Icon::Queue, {vx - S(66), vy}, S(34), S(18), ink::kBody, g.queueOpen)) g.queueOpen = !g.queueOpen;
+  if (LinkText(dl, "##lyricsbutton", f.detail, Fs(f.detail), {vx - S(132), vy - Fs(f.detail) / 2},
+               "Lyrics", S(48), g.lyricsOpen ? 1.0f : ink::kSecondary)) {
+    g.lyricsOpen = !g.lyricsOpen;
+    if (g.lyricsOpen) {
+      g.queueOpen = false;
+      g.lyricsFollow = true;
+      g.lyricsLastTime = -100;
+    }
+  }
+  if (IconButton(dl, "##queue", Icon::Queue, {vx - S(66), vy}, S(34), S(18), ink::kBody, g.queueOpen)) {
+    g.queueOpen = !g.queueOpen;
+    if (g.queueOpen) g.lyricsOpen = false;
+  }
   const bool muted = g.player.Muted() || g.player.Volume() <= 0.001f;
   if (IconButton(dl, "##mute", muted ? Icon::VolumeMuted : Icon::Volume, {vx - S(22), vy}, S(32), S(18), ink::kBody)) g.player.ToggleMute();
   float volume = muted ? 0.0f : g.player.Volume();
@@ -1152,7 +1442,7 @@ void Shortcuts() {
   if (io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false)) { Back(); return; }
   if (io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)) { Forward(); return; }
   if (io.WantTextInput) return;
-  if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) g.queueOpen = false;
+  if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { g.queueOpen = false; g.lyricsOpen = false; }
   if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) g.player.Toggle();
   if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)) g.player.Next();
   else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow) && g.player.Loaded()) g.player.Seek(std::min(g.player.DisplayTime() + 5, g.player.Duration()));
@@ -1248,6 +1538,7 @@ void AppFrame(const Fonts& f, float dpi) {
   Transport(dl, f, {0, H - barH}, {W, H});
   MainContent(f, {sideW, titleH}, {W, H - barH});
   QueueDrawer(f, {sideW, titleH}, {W, H - barH});
+  LyricsDrawer(f, {sideW, titleH}, {W, H - barH});
   SongMenu(f);
   ErrorToast(f, sideW, W, H - barH);
 
@@ -1273,7 +1564,6 @@ void AppShutdown() {
 }
 
 const Chrome& AppChrome() { return g.chrome; }
-RECT AppPlayerRect() { return g.playerRect; }
 
 int AppIdleWaitMs() {
   if (g.animating || g.seeking) return 0;

@@ -15,7 +15,6 @@ public:
 
   // Asynchronous: messages start arriving once the page reports {"ev":"ready"}.
   void Create(HWND parent, const std::wstring& webRoot, const std::wstring& dataDir, MessageFn onMessage);
-  void SetBounds(const RECT& bounds);
   void Send(const std::string& json);
   void Close();
 
@@ -28,7 +27,6 @@ private:
   Microsoft::WRL::ComPtr<ICoreWebView2> view_;
   MessageFn onMessage_;
   std::wstring webRoot_;
-  RECT bounds_{};
 };
 
 } // namespace som

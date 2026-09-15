@@ -352,7 +352,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
     g_occluded = g_swapChain->Present(1, 0) == DXGI_STATUS_OCCLUDED;
 
-    g_host.SetBounds(som::AppPlayerRect());
   }
 
   som::net::Shutdown();

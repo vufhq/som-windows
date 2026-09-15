@@ -10,6 +10,7 @@ namespace som::library {
 void Load();
 const std::vector<Song>& Liked();
 const std::vector<Song>& Recent();
+std::vector<Album> RecentAlbums();
 bool IsLiked(int64_t songId);
 void ToggleLike(const Song& song);
 void AddRecent(const Song& song);

@@ -31,7 +31,8 @@ void Log(const std::string& line) {
     return p;
   }();
   if (path.empty()) return;
-  if (FILE* f = _wfopen(path.c_str(), L"a")) {
+  FILE* f = nullptr;
+  if (_wfopen_s(&f, path.c_str(), L"a") == 0 && f) {
     fprintf(f, "%8.2f  %s\n", Now(), line.c_str());
     fclose(f);
   }
@@ -66,6 +67,7 @@ void Player::Attach(PlayerHost* host, float volume) {
 void Player::Restore(const Song& song) {
   songs_ = {song};
   order_ = {0};
+  queueIds_ = {nextQueueId_++};
   pos_ = 0;
   duration_ = song.durationMs / 1000.0;
 }
@@ -167,6 +169,8 @@ void Player::OnMessage(const std::string& text) {
 void Player::PlayList(const std::vector<Song>& songs, int start, bool shuffle) {
   if (songs.empty()) return;
   songs_ = songs;
+  queueIds_.clear();
+  for (size_t i = 0; i < songs_.size(); ++i) queueIds_.push_back(nextQueueId_++);
   order_.resize(songs_.size());
   std::iota(order_.begin(), order_.end(), 0);
   start = std::clamp(start, 0, (int)songs_.size() - 1);
@@ -185,13 +189,49 @@ void Player::PlayList(const std::vector<Song>& songs, int start, bool shuffle) {
 void Player::PlayNext(const Song& song) {
   if (!Current()) { PlayList({song}, 0); return; }
   songs_.push_back(song);
+  queueIds_.push_back(nextQueueId_++);
   order_.insert(order_.begin() + pos_ + 1, (int)songs_.size() - 1);
 }
 
 void Player::AddToQueue(const Song& song) {
   if (!Current()) { PlayList({song}, 0); return; }
   songs_.push_back(song);
+  queueIds_.push_back(nextQueueId_++);
   order_.push_back((int)songs_.size() - 1);
+}
+
+std::vector<Player::QueueItem> Player::Queue() const {
+  std::vector<QueueItem> out;
+  for (int i = pos_ + 1; i < (int)order_.size(); ++i) {
+    const int entry = order_[i];
+    out.push_back({queueIds_[entry], songs_[entry]});
+  }
+  return out;
+}
+
+void Player::MoveQueued(uint64_t id, uint64_t beforeId) {
+  if (id == beforeId) return;
+  auto begin = order_.begin() + pos_ + 1;
+  auto source = std::find_if(begin, order_.end(), [&](int i) { return queueIds_[i] == id; });
+  auto target = std::find_if(begin, order_.end(), [&](int i) { return queueIds_[i] == beforeId; });
+  if (source == order_.end() || (beforeId && target == order_.end())) return;
+  if (source < target) std::rotate(source, source + 1, target);
+  else std::rotate(target, source, source + 1);
+  Prefetch();
+}
+
+void Player::RemoveQueued(uint64_t id) {
+  auto begin = order_.begin() + pos_ + 1;
+  auto it = std::find_if(begin, order_.end(), [&](int i) { return queueIds_[i] == id; });
+  if (it == order_.end()) return;
+  order_.erase(it);
+  Prefetch();
+}
+
+void Player::PlayQueued(uint64_t id) {
+  for (int i = pos_ + 1; i < (int)order_.size(); ++i) {
+    if (queueIds_[order_[i]] == id) { JumpAhead(i - pos_); return; }
+  }
 }
 
 void Player::JumpAhead(int count) {
@@ -260,8 +300,8 @@ void Player::ToggleShuffle() {
   } else {
     // Back to list order, keeping the current song where it is in the list.
     const int current = order_[pos_];
-    std::iota(order_.begin(), order_.end(), 0);
-    pos_ = current;
+    std::sort(order_.begin(), order_.end());
+    pos_ = (int)(std::find(order_.begin(), order_.end(), current) - order_.begin());
   }
 }
 

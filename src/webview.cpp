@@ -97,7 +97,10 @@ void PlayerHost::Create(HWND parent, const std::wstring& webRoot, const std::wst
                 return S_OK;
               }).Get(), nullptr);
 
-            controller_->put_Bounds(bounds_);
+            // Like the live demo, the native artwork and transport are the visible player.
+            // Keep its document active (hiding the controller can defer YouTube playback), while
+            // placing the browser surface outside the client area so it cannot cover the UI.
+            controller_->put_Bounds(RECT{-200, -200, 0, 0});
             controller_->put_IsVisible(TRUE);
             view_->Navigate(kPageUrl);
             return S_OK;
@@ -106,12 +109,6 @@ void PlayerHost::Create(HWND parent, const std::wstring& webRoot, const std::wst
       }).Get());
 
   if (FAILED(hr)) Fail("Playback needs the Microsoft Edge WebView2 Runtime.");
-}
-
-void PlayerHost::SetBounds(const RECT& bounds) {
-  if (EqualRect(&bounds, &bounds_)) return;
-  bounds_ = bounds;
-  if (controller_) controller_->put_Bounds(bounds_);
 }
 
 void PlayerHost::Send(const std::string& json) {

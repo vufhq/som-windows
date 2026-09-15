@@ -11,6 +11,16 @@ namespace {
 
 constexpr size_t kMaxRecent = 40;
 std::vector<Song> g_liked, g_recent;
+// One representative song per album keeps album history independent of the song limit.
+std::vector<Song> g_recentAlbums;
+
+void RememberAlbum(const Song& song) {
+  if (!song.albumId || song.album.empty()) return;
+  g_recentAlbums.erase(std::remove_if(g_recentAlbums.begin(), g_recentAlbums.end(),
+    [&](const Song& s) { return s.albumId == song.albumId; }), g_recentAlbums.end());
+  g_recentAlbums.insert(g_recentAlbums.begin(), song);
+  if (g_recentAlbums.size() > kMaxRecent) g_recentAlbums.resize(kMaxRecent);
+}
 
 std::wstring Path() {
   PWSTR appData = nullptr;
@@ -43,14 +53,17 @@ void AppendList(std::string& out, const std::vector<Song>& songs) {
 void Save() {
   const std::wstring path = Path();
   if (path.empty()) return;
-  std::string out = "{\"version\":1,\n\"liked\":";
+  std::string out = "{\"version\":2,\n\"liked\":";
   AppendList(out, g_liked);
   out += ",\n\"recent\":";
   AppendList(out, g_recent);
+  out += ",\n\"recentAlbums\":";
+  AppendList(out, g_recentAlbums);
   out += "}\n";
   // Write a temporary file and swap it in, so a crash never leaves half a library.
   const std::wstring temp = path + L".tmp";
-  FILE* f = _wfopen(temp.c_str(), L"wb");
+  FILE* f = nullptr;
+  _wfopen_s(&f, temp.c_str(), L"wb");
   if (!f) return;
   const bool written = fwrite(out.data(), 1, out.size(), f) == out.size();
   fclose(f);
@@ -61,7 +74,8 @@ void Save() {
 
 void Load() {
   const std::wstring path = Path();
-  FILE* f = path.empty() ? nullptr : _wfopen(path.c_str(), L"rb");
+  FILE* f = nullptr;
+  if (!path.empty()) _wfopen_s(&f, path.c_str(), L"rb");
   if (!f) return;
   std::string text;
   char buf[65536];
@@ -71,12 +85,35 @@ void Load() {
   bool ok = false;
   const json::Value root = json::Value::Parse(text, &ok);
   if (!ok) return;
+  g_liked.clear();
+  g_recent.clear();
+  g_recentAlbums.clear();
   ReadList(root["liked"], g_liked);
   ReadList(root["recent"], g_recent);
+  std::vector<Song> albums;
+  ReadList(root["recentAlbums"], albums);
+  if (albums.empty()) albums = g_recent; // migrate existing libraries
+  for (auto it = albums.rbegin(); it != albums.rend(); ++it) RememberAlbum(*it);
 }
 
 const std::vector<Song>& Liked() { return g_liked; }
 const std::vector<Song>& Recent() { return g_recent; }
+
+std::vector<Album> RecentAlbums() {
+  std::vector<Album> out;
+  for (const Song& s : g_recentAlbums) {
+    Album a;
+    a.id = s.albumId;
+    a.title = s.album;
+    a.artist = s.artist;
+    a.artistId = s.artistId;
+    a.artwork = s.artwork;
+    a.genre = s.genre;
+    a.releaseDate = s.releaseDate;
+    out.push_back(std::move(a));
+  }
+  return out;
+}
 
 bool IsLiked(int64_t id) {
   return std::any_of(g_liked.begin(), g_liked.end(), [id](const Song& s) { return s.id == id; });
@@ -90,6 +127,7 @@ void ToggleLike(const Song& song) {
 }
 
 void AddRecent(const Song& song) {
+  RememberAlbum(song);
   g_recent.erase(std::remove_if(g_recent.begin(), g_recent.end(), [&](const Song& s) { return s.id == song.id; }), g_recent.end());
   g_recent.insert(g_recent.begin(), song);
   if (g_recent.size() > kMaxRecent) g_recent.resize(kMaxRecent);

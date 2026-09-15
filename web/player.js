@@ -1,6 +1,6 @@
 // The playback side of som for Windows. The app owns the queue and the catalog; it tells this page
 // which YouTube video to play and the page drives the official IFrame player through jume's
-// @vufh/youtube-player, reporting state back. The player stays visible in the app's sidebar tile.
+// @vufh/youtube-player, reporting state back. Native artwork and controls provide the visible UI.
 import { YouTubePlayer } from './youtube-player.js';
 
 const webview = window.chrome?.webview;
@@ -19,9 +19,7 @@ for (const level of ['warn', 'error']) {
   console[level] = (...args) => { original(...args); send({ ev: 'log', level, message: args.map(String).join(' ') }); };
 }
 
-// som's transport bar is the control surface, so the player's own control bar is switched off with
-// the IFrame API's documented parameters. YouTube's logo, link and title overlay stay: they are
-// required branding (jume docs/compliance.md), and so is a visible player of at least 200x200.
+// som's native transport bar is the control surface, as in the live demo.
 const PLAYER_VARS = {
   controls: 0,       // no control bar
   disablekb: 1,      // YouTube's keyboard shortcuts would fight som's
@@ -67,7 +65,7 @@ function createPlayer() {
   return p;
 }
 
-// The IFrame player is created with the first song, so an empty tile shows the idle card instead.
+// The IFrame player is created with the first song.
 function ensurePlayer() {
   player ??= createPlayer();
   return player;

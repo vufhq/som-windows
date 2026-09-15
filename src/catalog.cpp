@@ -2,6 +2,8 @@
 #include <windows.h>
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <unordered_map>
@@ -20,6 +22,7 @@ SearchPage g_search;
 int g_searchGeneration = 0;
 std::unordered_map<int64_t, AlbumPage> g_albums;
 std::unordered_map<int64_t, ArtistPage> g_artists;
+std::unordered_map<int64_t, LyricsPage> g_lyrics;
 Charts g_top;
 
 std::string Store() { return "&country=" + g_country; }
@@ -270,6 +273,89 @@ const ArtistPage& GetArtist(int64_t id) {
 }
 
 void RetryArtist(int64_t id) { g_artists.erase(id); }
+
+std::vector<LyricLine> ParseSyncedLyrics(const std::string& lrc) {
+  std::vector<LyricLine> lines;
+  double offset = 0;
+  for (size_t start = 0; start < lrc.size();) {
+    const size_t end = lrc.find('\n', start);
+    std::string row = lrc.substr(start, end == std::string::npos ? end : end - start);
+    if (!row.empty() && row.back() == '\r') row.pop_back();
+    if (row.rfind("[offset:", 0) == 0 && row.back() == ']') {
+      int ms = 0;
+      const char* begin = row.data() + 8;
+      if (*begin == '+') ++begin;
+      const auto result = std::from_chars(begin, row.data() + row.size() - 1, ms);
+      if (result.ec == std::errc{} && result.ptr == row.data() + row.size() - 1) offset = ms / 1000.0;
+    }
+    std::vector<double> times;
+    size_t pos = 0;
+    while (pos < row.size() && row[pos] == '[') {
+      const size_t close = row.find(']', pos), colon = row.find(':', pos);
+      if (close == std::string::npos || colon == std::string::npos || colon >= close) break;
+      int minutes = 0;
+      double seconds = 0;
+      const auto m = std::from_chars(row.data() + pos + 1, row.data() + colon, minutes);
+      const auto s = std::from_chars(row.data() + colon + 1, row.data() + close, seconds);
+      if (m.ec != std::errc{} || m.ptr != row.data() + colon || minutes < 0 ||
+          s.ec != std::errc{} || s.ptr != row.data() + close || !std::isfinite(seconds) || seconds < 0 || seconds >= 60) break;
+      times.push_back(minutes * 60.0 + seconds);
+      pos = close + 1;
+    }
+    for (double time : times) lines.push_back({time, Trim(row.substr(pos))});
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  for (LyricLine& line : lines) line.time = std::max(0.0, line.time - offset);
+  std::stable_sort(lines.begin(), lines.end(), [](const LyricLine& a, const LyricLine& b) { return a.time < b.time; });
+  std::vector<LyricLine> merged;
+  for (LyricLine& line : lines) {
+    if (!merged.empty() && merged.back().time == line.time) {
+      if (!line.text.empty() && merged.back().text != line.text) {
+        if (!merged.back().text.empty()) merged.back().text += '\n';
+        merged.back().text += line.text;
+      }
+    } else merged.push_back(std::move(line));
+  }
+  return merged;
+}
+
+int ActiveLyricLine(const std::vector<LyricLine>& lines, double seconds) {
+  if (!std::isfinite(seconds)) return -1;
+  const auto next = std::upper_bound(lines.begin(), lines.end(), seconds,
+      [](double time, const LyricLine& line) { return time < line.time; });
+  return next == lines.begin() ? -1 : (int)(next - lines.begin()) - 1;
+}
+
+const LyricsPage& GetLyrics(const Song& song) {
+  LyricsPage& page = g_lyrics[song.id];
+  if (page.state != Load::Idle) return page;
+  page.state = Load::Loading;
+  std::string url = "https://lrclib.net/api/get?track_name=" + net::UrlEncode(song.title)
+      + "&artist_name=" + net::UrlEncode(song.artist)
+      + "&album_name=" + net::UrlEncode(song.album);
+  if (song.durationMs > 0) url += "&duration=" + std::to_string(song.durationMs / 1000);
+  net::Get(url, [id = song.id](net::Response& r) {
+    LyricsPage& p = g_lyrics[id];
+    if (r.status == 404) { p.state = Load::Ready; return; }
+    bool ok = false;
+    const json::Value root = json::Value::Parse(r.body, &ok);
+    if (r.status != 200 || !ok || root.type() != json::Value::Type::Object) {
+      p.state = Load::Failed;
+      return;
+    }
+    p.text = root["plainLyrics"].Str();
+    p.lines = ParseSyncedLyrics(root["syncedLyrics"].Str());
+    p.instrumental = root["instrumental"].Bool();
+    p.state = Load::Ready;
+  }, {}, true);
+  return page;
+}
+
+void RetryLyrics(int64_t id) {
+  const auto it = g_lyrics.find(id);
+  if (it != g_lyrics.end() && it->second.state != Load::Loading) g_lyrics.erase(it);
+}
 
 const Charts& GetTop() {
   if (g_top.songsState == Load::Idle) LoadTopSongs();

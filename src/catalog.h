@@ -49,6 +49,18 @@ struct ArtistPage {
   Load state = Load::Idle;
 };
 
+struct LyricLine {
+  double time = 0;
+  std::string text;
+};
+
+struct LyricsPage {
+  std::string text;
+  std::vector<LyricLine> lines;
+  bool instrumental = false;
+  Load state = Load::Idle;
+};
+
 struct SearchPage {
   std::string query;
   std::vector<Song> songs;
@@ -78,6 +90,10 @@ const AlbumPage& GetAlbum(int64_t id);
 void RetryAlbum(int64_t id);
 const ArtistPage& GetArtist(int64_t id);
 void RetryArtist(int64_t id);
+const LyricsPage& GetLyrics(const Song& song);
+void RetryLyrics(int64_t id);
+std::vector<LyricLine> ParseSyncedLyrics(const std::string& lrc);
+int ActiveLyricLine(const std::vector<LyricLine>& lines, double seconds);
 const Charts& GetTop();
 void RetryTop();
 
