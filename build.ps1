@@ -1,7 +1,10 @@
-# Builds som.exe and, unless -SkipInstaller, the installer in dist\.
+# Builds som.exe and, unless -SkipInstaller, the installer and its update manifest in dist\.
+# Publishing an update: upload dist\som-setup-<version>.exe and dist\latest.json to -UpdateBaseUrl.
 param(
   [ValidateSet('Release', 'Debug')] [string]$Config = 'Release',
-  [switch]$SkipInstaller
+  [switch]$SkipInstaller,
+  [string]$UpdateBaseUrl = 'https://som.vufh.dev/desktop',
+  [string]$ReleaseNotes = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -26,5 +29,16 @@ if (-not $SkipInstaller) {
   New-Item -ItemType Directory -Force "$root\dist" | Out-Null
   & $nsis /V2 "/DVERSION=$version" "/DSRCDIR=$root\build\$Config" "/DOUTDIR=$root\dist" "$root\installer\som.nsi"
   if ($LASTEXITCODE) { throw 'Installer build failed' }
-  Write-Host "Installer: $root\dist\som-setup-$version.exe"
+  $installer = "$root\dist\som-setup-$version.exe"
+  Write-Host "Installer: $installer"
+
+  # The manifest som checks for updates. It must be served over https, beside the installer.
+  $manifest = [ordered]@{
+    version = $version
+    url     = "$($UpdateBaseUrl.TrimEnd('/'))/som-setup-$version.exe"
+    sha256  = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+    notes   = $ReleaseNotes
+  }
+  [IO.File]::WriteAllText("$root\dist\latest.json", ($manifest | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+  Write-Host "Update manifest: $root\dist\latest.json"
 }

@@ -160,28 +160,97 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
       }
       break;
     }
-    case Icon::Home: {
-      // M3 9 7-6 7 6v8h-5v-5H8v5H3z on a 20-unit grid
-      const Grid h{c, size, 20};
-      const float w = std::max(1.0f, size * 0.06f);
-      const ImVec2 pts[] = {h(3, 9), h(10, 3), h(17, 9), h(17, 17), h(12, 17), h(12, 12), h(8, 12), h(8, 17), h(3, 17)};
-      dl->AddPolyline(pts, 9, col, ImDrawFlags_Closed, w);
+    // Navigation icons come in outline (resting) and filled (selected) pairs, as in the reference.
+    case Icon::Home:
+    case Icon::HomeFilled: {
+      const ImVec2 pts[] = {g(4, 10.2f), g(12, 3.8f), g(20, 10.2f), g(20, 20), g(14.6f, 20), g(14.6f, 14.4f),
+                            g(9.4f, 14.4f), g(9.4f, 20), g(4, 20)};
+      if (icon == Icon::HomeFilled) dl->AddConcavePolyFilled(pts, 9, col);
+      dl->AddPolyline(pts, 9, col, ImDrawFlags_Closed, stroke);
       break;
     }
     case Icon::Discover:
-    case Icon::Search: {
-      const Grid h{c, size, 20};
-      const float w = std::max(1.0f, size * 0.06f);
-      dl->AddCircle(h(9, 9), 5.5f * h.k(), col, 0, w);
-      dl->AddLine(h(13, 13), h(17, 17), col, w);
+    case Icon::DiscoverFilled: {
+      dl->AddCircle(g(12, 12), 8.8f * g.k(), col, 0, stroke);
+      const ImVec2 needle[] = {g(15.9f, 8.1f), g(13.4f, 13.4f), g(8.1f, 15.9f), g(10.6f, 10.6f)};
+      if (icon == Icon::DiscoverFilled) dl->AddConvexPolyFilled(needle, 4, col);
+      dl->AddPolyline(needle, 4, col, ImDrawFlags_Closed, stroke);
       break;
     }
-    case Icon::Library: {
+    case Icon::Library:
+    case Icon::LibraryFilled: {
+      const ImVec2 pts[] = {g(6.5f, 3.8f), g(17.5f, 3.8f), g(17.5f, 20.4f), g(12, 16.3f), g(6.5f, 20.4f)};
+      if (icon == Icon::LibraryFilled) dl->AddConcavePolyFilled(pts, 5, col);
+      dl->AddPolyline(pts, 5, col, ImDrawFlags_Closed, stroke);
+      break;
+    }
+    case Icon::Artists:
+    case Icon::ArtistsFilled: {
+      const bool fill = icon == Icon::ArtistsFilled;
+      // The listener in front, a second figure behind them to the right.
+      if (fill) dl->AddCircleFilled(g(9.5f, 8.2f), 3.6f * g.k(), col, 24);
+      else dl->AddCircle(g(9.5f, 8.2f), 3.6f * g.k(), col, 24, stroke);
+      dl->PathArcTo(g(9.5f, 20.4f), 6.4f * g.k(), kPi, 2 * kPi, 20);
+      if (fill) dl->PathFillConvex(col);
+      else dl->PathStroke(col, 0, stroke);
+      dl->AddCircle(g(16.9f, 8.8f), 2.8f * g.k(), col, 20, stroke);
+      dl->PathArcTo(g(16.9f, 19.8f), 5.0f * g.k(), kPi * 1.58f, 2 * kPi, 12);
+      dl->PathStroke(col, 0, stroke);
+      break;
+    }
+    case Icon::Search: {
       const Grid h{c, size, 20};
-      const float w = std::max(1.0f, size * 0.06f);
-      dl->AddLine(h(4, 4), h(4, 16), col, w);
-      dl->AddLine(h(8, 4), h(8, 16), col, w);
-      dl->AddLine(h(12, 4), h(16, 16), col, w);
+      const float w = std::max(1.0f, size * 0.07f);
+      dl->AddCircle(h(9, 9), 5.5f * h.k(), col, 0, w);
+      dl->AddLine(h(13.2f, 13.2f), h(17, 17), col, w);
+      break;
+    }
+    case Icon::Settings: {
+      // A gear: eight teeth around a hub.
+      ImVec2 pts[32];
+      for (int k = 0; k < 8; ++k) {
+        const float a = k * kPi / 4;
+        const float da[] = {-0.29f, -0.16f, 0.16f, 0.29f};
+        const float r[] = {7.0f, 9.4f, 9.4f, 7.0f};
+        for (int j = 0; j < 4; ++j) pts[k * 4 + j] = g(12 + std::cos(a + da[j]) * r[j], 12 + std::sin(a + da[j]) * r[j]);
+      }
+      dl->AddPolyline(pts, 32, col, ImDrawFlags_Closed, stroke);
+      dl->AddCircle(g(12, 12), 3.0f * g.k(), col, 16, stroke);
+      break;
+    }
+    case Icon::LogOut: {
+      const ImVec2 door[] = {g(10.5f, 4), g(5, 4), g(5, 20), g(10.5f, 20)};
+      dl->AddPolyline(door, 4, col, 0, stroke);
+      dl->AddLine(g(9.5f, 12), g(20, 12), col, stroke);
+      const ImVec2 head[] = {g(16.2f, 8.2f), g(20, 12), g(16.2f, 15.8f)};
+      dl->AddPolyline(head, 3, col, 0, stroke);
+      break;
+    }
+    case Icon::History: {
+      // A clock face drawn as a counter-clockwise arrow.
+      const float start = kPi * 1.08f, r = 8.4f;
+      dl->PathArcTo(g(12, 12), r * g.k(), start, start + kPi * 1.68f, 28);
+      dl->PathStroke(col, 0, stroke);
+      const ImVec2 tip = g(12 + std::cos(start) * r, 12 + std::sin(start) * r);
+      const ImVec2 dir{std::sin(start), -std::cos(start)}, perp{-dir.y, dir.x};
+      const float k = g.k();
+      dl->AddTriangleFilled(tip + dir * (2.6f * k), tip - dir * (0.8f * k) + perp * (2.4f * k), tip - dir * (0.8f * k) - perp * (2.4f * k), col);
+      const ImVec2 hands[] = {g(12, 7.6f), g(12, 12), g(15, 13.8f)};
+      dl->AddPolyline(hands, 3, col, 0, stroke);
+      break;
+    }
+    case Icon::Disc:
+      dl->AddCircle(g(12, 12), 8.8f * g.k(), col, 0, stroke);
+      dl->AddCircle(g(12, 12), 2.6f * g.k(), col, 16, stroke);
+      break;
+    case Icon::Sliders: {
+      const float knobs[] = {15.0f, 8.5f, 13.0f};
+      for (int i = 0; i < 3; ++i) {
+        const float y = 7.0f + i * 5.0f, x = knobs[i], r = 2.1f;
+        dl->AddLine(g(4, y), g(x - r, y), col, stroke);
+        dl->AddLine(g(x + r, y), g(20, y), col, stroke);
+        dl->AddCircle(g(x, y), r * g.k(), col, 12, stroke);
+      }
       break;
     }
     case Icon::Asterisk:
@@ -201,6 +270,41 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
       const bool left = icon == Icon::ChevronLeft;
       const ImVec2 pts[] = {g(left ? 15.0f : 9.0f, 5), g(left ? 8.0f : 16.0f, 12), g(left ? 15.0f : 9.0f, 19)};
       dl->AddPolyline(pts, 3, col, 0, stroke * 1.15f);
+      break;
+    }
+    case Icon::ChevronDown: {
+      const ImVec2 pts[] = {g(5, 9), g(12, 16), g(19, 9)};
+      dl->AddPolyline(pts, 3, col, 0, stroke * 1.15f);
+      break;
+    }
+    case Icon::Lyrics: {
+      // A speech bubble holding a quotation mark.
+      const ImVec2 bubble[] = {g(5, 4), g(19, 4), g(21, 6), g(21, 15), g(19, 17), g(11, 17), g(6.5f, 21),
+                               g(6.5f, 17), g(5, 17), g(3, 15), g(3, 6)};
+      dl->AddPolyline(bubble, 11, col, ImDrawFlags_Closed, stroke);
+      for (float x : {9.5f, 14.5f}) {
+        dl->AddCircleFilled(g(x, 9.5f), 1.6f * g.k(), col, 12);
+        dl->AddLine(g(x + 1.5f, 9.6f), g(x - 0.6f, 13), col, stroke);
+      }
+      break;
+    }
+    case Icon::Ellipsis:
+      for (float x : {6.0f, 12.0f, 18.0f}) dl->AddCircleFilled(g(x, 12), 1.7f * g.k(), col, 12);
+      break;
+    case Icon::EllipsisVertical:
+      for (float y : {5.5f, 12.0f, 18.5f}) dl->AddCircleFilled(g(12, y), 1.75f * g.k(), col, 12);
+      break;
+    case Icon::Expand:
+    case Icon::Contract: {
+      // Four corner brackets, pointing out of the box (expand) or into it (contract).
+      const bool out = icon == Icon::Expand;
+      const float a = out ? 4.0f : 9.0f, b = out ? 9.0f : 4.0f;
+      for (int k = 0; k < 4; ++k) {
+        const float sx = k & 1 ? -1.0f : 1.0f, sy = k & 2 ? -1.0f : 1.0f;
+        const auto at = [&](float x, float y) { return g(12 + sx * (x - 12), 12 + sy * (y - 12)); };
+        const ImVec2 pts[] = {at(a, b), at(a, a), at(b, a)};
+        dl->AddPolyline(pts, 3, col, 0, stroke);
+      }
       break;
     }
     case Icon::Queue:
@@ -354,6 +458,110 @@ void TextEllipsis(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 co
   while (!s.empty() && s.back() == ' ') s.pop_back();
   s += kEllipsis;
   dl->AddText(font, size, pos, col, s.c_str());
+}
+
+std::string Thousands(long long n) {
+  std::string digits = std::to_string(n < 0 ? -n : n), out;
+  for (size_t i = 0; i < digits.size(); ++i) {
+    if (i && (digits.size() - i) % 3 == 0) out += ',';
+    out += digits[i];
+  }
+  return n < 0 ? "-" + out : out;
+}
+
+// --- Aurora --------------------------------------------------------------------------------------
+// The violet light of som's artwork. A ribbon is a mesh along a cubic curve: across its width the
+// light rises from nothing at the edges to the violet core, with a thin bright crest off-centre
+// where the fold catches the light; along its length it fades in and out. Over the near-black
+// canvas, layered ribbons read as smoke.
+
+void DrawRibbon(ImDrawList* dl, ImVec2 min, ImVec2 max, const Ribbon& rb, float alpha) {
+  if (alpha <= 0.002f) return;
+  namespace c = som::tokens::color;
+  const ImVec4 deep = ImGui::ColorConvertU32ToFloat4(c::kVioletDeep);
+  const ImVec4 core = ImGui::ColorConvertU32ToFloat4(c::kViolet);
+  const ImVec4 crest = ImGui::ColorConvertU32ToFloat4(c::kVioletBright);
+  const ImVec2 box = max - min;
+  const auto at = [&](ImVec2 p) { return ImVec2(min.x + p.x * box.x, min.y + p.y * box.y); };
+  const ImVec2 p0 = at(rb.p0), p1 = at(rb.p1), p2 = at(rb.p2), p3 = at(rb.p3);
+
+  constexpr int kAlong = 64, kAcross = 11;
+  const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+  dl->PrimReserve((kAlong - 1) * (kAcross - 1) * 6, kAlong * kAcross);
+  const unsigned base = dl->_VtxCurrentIdx;
+  for (int i = 0; i < kAlong; ++i) {
+    const float t = i / (float)(kAlong - 1), u = 1 - t;
+    const ImVec2 p = p0 * (u * u * u) + p1 * (3 * u * u * t) + p2 * (3 * u * t * t) + p3 * (t * t * t);
+    ImVec2 d = (p1 - p0) * (3 * u * u) + (p2 - p1) * (6 * u * t) + (p3 - p2) * (3 * t * t);
+    const float len = std::max(1e-3f, std::sqrt(d.x * d.x + d.y * d.y));
+    const ImVec2 n{-d.y / len, d.x / len};
+    const float half = rb.width * box.y * (0.35f + 0.65f * std::sin(kPi * t));
+    const float ends = std::clamp(t / 0.2f, 0.0f, 1.0f) * std::clamp((1 - t) / 0.2f, 0.0f, 1.0f);
+    const float fade = ends * ends * (3 - 2 * ends) * alpha * rb.strength;
+    for (int j = 0; j < kAcross; ++j) {
+      const float s = -1 + 2 * j / (float)(kAcross - 1);
+      const float body = (1 - s * s) * (1 - s * s);
+      const float glint = std::exp(-((s + 0.42f) / 0.17f) * ((s + 0.42f) / 0.17f));
+      const float m = std::pow(body, 0.7f);
+      ImVec4 col{deep.x + (core.x - deep.x) * m, deep.y + (core.y - deep.y) * m, deep.z + (core.z - deep.z) * m, 0};
+      col.x += (crest.x - col.x) * glint;
+      col.y += (crest.y - col.y) * glint;
+      col.z += (crest.z - col.z) * glint;
+      col.w = std::clamp(fade * (0.55f * body + 0.75f * glint * body), 0.0f, 1.0f);
+      dl->PrimWriteVtx(p + n * (s * half), uv, ImGui::ColorConvertFloat4ToU32(col));
+    }
+  }
+  for (int i = 0; i + 1 < kAlong; ++i) {
+    for (int j = 0; j + 1 < kAcross; ++j) {
+      const unsigned a = base + i * kAcross + j, b = a + 1, c2 = a + kAcross, d2 = c2 + 1;
+      dl->PrimWriteIdx((ImDrawIdx)a); dl->PrimWriteIdx((ImDrawIdx)b); dl->PrimWriteIdx((ImDrawIdx)d2);
+      dl->PrimWriteIdx((ImDrawIdx)a); dl->PrimWriteIdx((ImDrawIdx)d2); dl->PrimWriteIdx((ImDrawIdx)c2);
+    }
+  }
+}
+
+namespace {
+// Nudges a control point around a slow loop; each point has its own offset so the shape breathes.
+ImVec2 Drift(ImVec2 p, float phase, int k, float amount) {
+  const float a = 2 * kPi * (phase + k * 0.137f), b = 2 * kPi * (phase * 2 + k * 0.291f);
+  return {p.x + amount * 0.35f * std::sin(a), p.y + amount * std::cos(b)};
+}
+Ribbon Drifted(Ribbon r, float phase, int seed, float amount) {
+  r.p0 = Drift(r.p0, phase, seed, amount);
+  r.p1 = Drift(r.p1, phase, seed + 1, amount);
+  r.p2 = Drift(r.p2, phase, seed + 2, amount);
+  r.p3 = Drift(r.p3, phase, seed + 3, amount);
+  return r;
+}
+} // namespace
+
+void Aurora(ImDrawList* dl, ImVec2 min, ImVec2 max, float phase, float alpha) {
+  // As in the reference artwork: a silk fold dropping in from the top centre and lifting away to
+  // the right, its bright crest, a second smaller fold at the right edge, and a faint haze. The
+  // left of the box (where the search field and the first column sit) stays dark.
+  static const Ribbon kRibbons[] = {
+    {{0.36f, 0.02f}, {0.56f, 0.62f}, {0.76f, 0.06f}, {1.06f, -0.06f}, 0.42f, 0.13f},
+    {{0.40f, -0.18f}, {0.53f, 0.64f}, {0.72f, 0.28f}, {1.06f, -0.12f}, 0.24f, 0.48f},
+    {{0.42f, -0.14f}, {0.55f, 0.56f}, {0.74f, 0.20f}, {1.06f, -0.16f}, 0.08f, 0.85f},
+    {{0.66f, -0.26f}, {0.77f, 0.30f}, {0.88f, 0.50f}, {1.10f, 0.16f}, 0.18f, 0.40f},
+    {{0.68f, -0.26f}, {0.79f, 0.22f}, {0.90f, 0.42f}, {1.10f, 0.08f}, 0.06f, 0.65f},
+  };
+  dl->PushClipRect(min, max, true);
+  int seed = 0;
+  for (const Ribbon& r : kRibbons) DrawRibbon(dl, min, max, Drifted(r, phase, seed += 4, 0.06f), alpha);
+  dl->PopClipRect();
+}
+
+void Wisp(ImDrawList* dl, ImVec2 min, ImVec2 max, float phase, float alpha, bool rising) {
+  const Ribbon body = rising ? Ribbon{{-0.15f, 1.05f}, {0.45f, 1.05f}, {0.55f, 0.15f}, {1.15f, -0.05f}, 0.34f, 0.65f}
+                             : Ribbon{{-0.20f, 0.55f}, {0.30f, 0.20f}, {0.70f, 0.95f}, {1.20f, 0.60f}, 0.30f, 0.45f};
+  Ribbon crest = body;
+  crest.width *= 0.35f;
+  crest.strength = rising ? 1.0f : 0.8f;
+  dl->PushClipRect(min, max, true);
+  DrawRibbon(dl, min, max, Drifted(body, phase, 3, 0.05f), alpha);
+  DrawRibbon(dl, min, max, Drifted(crest, phase, 3, 0.05f), alpha);
+  dl->PopClipRect();
 }
 
 } // namespace som::draw

@@ -1,9 +1,11 @@
 ; som for Windows installer. Per-user install: no admin prompt.
 ; Built by build.ps1:  makensis /DVERSION=x.y.z /DSRCDIR=<build\Release> /DOUTDIR=<dist> som.nsi
+; som's updater runs it as  som-setup-x.y.z.exe /S [/RELAUNCH]  (silent; /RELAUNCH reopens som).
 
 Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
 
 !ifndef VERSION
   !error "Pass /DVERSION=<app version>"
@@ -59,6 +61,15 @@ Function .onInit
   MessageBox MB_YESNO|MB_ICONINFORMATION "som plays music through the Microsoft Edge WebView2 Runtime, which isn't installed.$\r$\n$\r$\nOpen Microsoft's download page now?" /SD IDNO IDNO found
   ExecShell "open" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
   found:
+FunctionEnd
+
+Function .onInstSuccess
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/RELAUNCH" $1
+  ${IfNot} ${Errors}
+    Exec '"$INSTDIR\som.exe"'
+  ${EndIf}
 FunctionEnd
 
 ; Run the previous uninstaller synchronously before copying the new build.

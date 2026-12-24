@@ -9,20 +9,26 @@ namespace som {
 
 class PlayerHost;
 
+// One font per text style in the design tokens (som_tokens.h, `type`), baked at its size.
 struct Fonts {
-  ImFont* body = nullptr;     // Inter Regular 14
-  ImFont* medium = nullptr;   // Inter Medium 14
-  ImFont* detail = nullptr;   // Inter Regular 12 (not "small": rpcndr.h defines that as a macro)
-  ImFont* caption = nullptr;  // Inter Medium 10.5, used for tracked uppercase labels
-  ImFont* heading = nullptr;  // Inter SemiBold 20
-  ImFont* title = nullptr;    // Inter SemiBold 30
-  ImFont* wordmark = nullptr; // Inter Medium 17
+  ImFont* wordmark = nullptr;   // wordmark    Inter SemiBold 32
+  ImFont* hero = nullptr;       // hero        Inter SemiBold 40; also the full player's lyrics (24-40)
+  ImFont* display = nullptr;    // display     Inter SemiBold 26
+  ImFont* title = nullptr;      // title       Inter SemiBold 20
+  ImFont* headline = nullptr;   // headline    Inter SemiBold 15
+  ImFont* bodyStrong = nullptr; // body-strong Inter Medium 15
+  ImFont* body = nullptr;       // body        Inter Regular 14
+  ImFont* label = nullptr;      // label       Inter Medium 14
+  ImFont* meta = nullptr;       // meta        Inter Regular 13
+  ImFont* caption = nullptr;    // caption     Inter Medium 12
+  ImFont* micro = nullptr;      // micro       Inter Regular 11
 };
 
 // Client-space rectangles the window procedure needs for hit testing the custom title bar.
 struct Chrome {
-  RECT caption{};  // draggable title bar
+  RECT caption{};  // draggable band along the top
   RECT controls{}; // minimize / maximize / close, excluded from dragging
+  RECT holes[4]{}; // controls inside the band (the search field, the avatar), also excluded
 };
 
 void AppInit(HWND hwnd, PlayerHost* host, ID3D11Device* device);
@@ -33,6 +39,8 @@ void AppOnMediaKey(int appCommand);
 void AppShutdown();
 
 const Chrome& AppChrome();
+// The window covers its monitor (the full player's full screen): no resize border or frame inset.
+bool AppFullscreen();
 // How long the render loop may sleep between frames once input has settled: 0 while something
 // animates, a relaxed rate while only playback moves, and a long wait when nothing does.
 int AppIdleWaitMs();

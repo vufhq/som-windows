@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cctype>
 #include <condition_variable>
+#include <cstdlib>
 #include <deque>
 #include <mutex>
 #include <thread>
@@ -15,7 +16,9 @@ namespace {
 
 struct Job {
   std::string url;
+  std::string method, body; // POST when method is set
   Callback done, onWorker;
+  std::string headers; // extra POST headers
 };
 
 struct Finished {
@@ -35,7 +38,7 @@ HINTERNET g_session = nullptr;
 HWND g_wake = nullptr;
 UINT g_wakeMessage = 0;
 
-Response Fetch(const std::string& url) {
+Response Fetch(const std::string& url, const std::string& method, const std::string& body, const std::string& extraHeaders) {
   Response r;
   const std::wstring wide = Widen(url);
   wchar_t host[256] = {}, path[4096] = {};
@@ -49,11 +52,17 @@ Response Fetch(const std::string& url) {
   std::wstring object(path, parts.dwUrlPathLength);
   if (parts.lpszExtraInfo) object.append(parts.lpszExtraInfo, parts.dwExtraInfoLength);
 
+  const bool post = !method.empty();
   HINTERNET connection = WinHttpConnect(g_session, host, parts.nPort, 0);
-  HINTERNET request = connection ? WinHttpOpenRequest(connection, L"GET", object.c_str(), nullptr, WINHTTP_NO_REFERER,
+  HINTERNET request = connection ? WinHttpOpenRequest(connection, post ? Widen(method).c_str() : L"GET", object.c_str(), nullptr, WINHTTP_NO_REFERER,
                                                       WINHTTP_DEFAULT_ACCEPT_TYPES, parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)
                                  : nullptr;
-  if (request && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+  // Only the JSON API calls POST, and they all speak JSON.
+  std::wstring postHeaders = L"Content-Type: application/json";
+  if (!extraHeaders.empty()) postHeaders += L"\r\n" + Widen(extraHeaders);
+  const wchar_t* headers = post ? postHeaders.c_str() : WINHTTP_NO_ADDITIONAL_HEADERS;
+  if (request && WinHttpSendRequest(request, headers, post ? (DWORD)-1L : 0, post ? (LPVOID)body.data() : WINHTTP_NO_REQUEST_DATA,
+                                    post ? (DWORD)body.size() : 0, post ? (DWORD)body.size() : 0, 0) &&
       WinHttpReceiveResponse(request, nullptr)) {
     DWORD status = 0, size = sizeof status;
     WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX);
@@ -86,7 +95,7 @@ void Worker() {
       job = std::move(g_jobs.front());
       g_jobs.pop_front();
     }
-    Response response = Fetch(job.url);
+    Response response = Fetch(job.url, job.method, job.body, job.headers);
     if (job.onWorker) job.onWorker(response);
     {
       std::lock_guard lock(g_finishedMutex);
@@ -120,7 +129,22 @@ void Get(std::string url, Callback done, Callback onWorker, bool urgent) {
   }
   {
     std::lock_guard lock(g_jobsMutex);
-    Job job{std::move(url), std::move(done), std::move(onWorker)};
+    Job job{std::move(url), "", "", std::move(done), std::move(onWorker)};
+    if (urgent) g_jobs.push_front(std::move(job));
+    else g_jobs.push_back(std::move(job));
+  }
+  g_jobsReady.notify_one();
+}
+
+void Post(std::string url, std::string body, Callback done, bool urgent, std::string headers) {
+  if (!g_session) {
+    std::lock_guard lock(g_finishedMutex);
+    g_finished.push_back({Response{}, std::move(done)});
+    return;
+  }
+  {
+    std::lock_guard lock(g_jobsMutex);
+    Job job{std::move(url), "POST", std::move(body), std::move(done), nullptr, std::move(headers)};
     if (urgent) g_jobs.push_front(std::move(job));
     else g_jobs.push_back(std::move(job));
   }
@@ -153,5 +177,18 @@ std::string UrlEncode(std::string_view s) {
   }
   return out;
 }
+
+static std::string EnvOr(const char* name, const char* fallback) {
+  char buf[2048];
+  size_t n = 0;
+  if (getenv_s(&n, buf, sizeof buf, name) == 0 && n > 1) return buf;
+  return fallback;
+}
+
+std::string ApiBase() { return EnvOr("SOM_API_BASE", "https://som.vufh.dev"); }
+
+std::string SupabaseUrl() { return EnvOr("SOM_SUPABASE_URL", "https://zbacqoaewxrhkrbifqyb.supabase.co"); }
+
+std::string SupabaseAnonKey() { return EnvOr("SOM_SUPABASE_ANON_KEY", "sb_publishable_DlhlSynpGOxaXcgv4D7tPw_pv5PR02D"); }
 
 } // namespace som::net

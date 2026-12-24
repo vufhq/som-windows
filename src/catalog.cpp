@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 #include "json.h"
 #include "net.h"
 #include "util.h"
@@ -138,6 +139,44 @@ void LoadTopAlbums() {
     g_top.albums = std::move(albums);
     g_top.albumsState = g_top.albums.empty() ? Load::Failed : Load::Ready;
   });
+}
+
+bool HasLyrics(const json::Value& entry) {
+  return !entry["syncedLyrics"].Str().empty() || !entry["plainLyrics"].Str().empty() || entry["instrumental"].Bool();
+}
+
+void ShowLyrics(int64_t songId, const json::Value& entry) {
+  LyricsPage& page = g_lyrics[songId];
+  page.text = entry["plainLyrics"].Str();
+  page.lines = ParseSyncedLyrics(entry["syncedLyrics"].Str());
+  page.instrumental = entry["instrumental"].Bool();
+  page.state = Load::Ready;
+}
+
+// Finding a song LRCLIB's exact lookup missed. iTunes titles carry decoration LRCLIB's usually lack
+// ("(feat. ...)", "[Remix]", "- Single") and album names rarely agree, so search instead.
+struct LyricsSearch {
+  int64_t songId = 0;
+  double seconds = 0;
+  std::vector<std::pair<std::string, std::string>> attempts; // title and artist, best first
+  size_t next = 0;
+  bool failed = false; // LRCLIB answered with an error rather than "not found": offer a retry
+};
+
+void SearchLyrics(const std::shared_ptr<LyricsSearch>& search) {
+  if (search->next >= search->attempts.size()) {
+    g_lyrics[search->songId].state = search->failed ? Load::Failed : Load::Ready; // Ready and empty: no lyrics
+    return;
+  }
+  const auto& [title, artist] = search->attempts[search->next++];
+  net::Get("https://lrclib.net/api/search?track_name=" + net::UrlEncode(title) + "&artist_name=" + net::UrlEncode(artist),
+           [search](net::Response& r) {
+    if (r.status == 0) { g_lyrics[search->songId].state = Load::Failed; return; }
+    if (r.status != 200) search->failed = true;
+    const json::Value results = r.status == 200 ? json::Value::Parse(r.body) : json::Value();
+    if (const int hit = PickLyrics(results, search->seconds); hit >= 0) ShowLyrics(search->songId, results.Items()[hit]);
+    else SearchLyrics(search);
+  }, {}, true);
 }
 
 } // namespace
@@ -327,27 +366,71 @@ int ActiveLyricLine(const std::vector<LyricLine>& lines, double seconds) {
   return next == lines.begin() ? -1 : (int)(next - lines.begin()) - 1;
 }
 
+std::string CleanTitle(const std::string& title) {
+  std::string out = title;
+  for (const char* pair : {"()", "[]"}) {
+    for (;;) {
+      const size_t open = out.find(pair[0]);
+      const size_t close = open == std::string::npos ? open : out.find(pair[1], open);
+      if (close == std::string::npos) break;
+      out.erase(open, close - open + 1);
+    }
+  }
+  if (const size_t dash = out.find(" - "); dash != std::string::npos) out.erase(dash);
+  out = Trim(out);
+  return out.empty() ? title : out;
+}
+
+std::string LeadArtist(const std::string& artist) {
+  std::string out = artist;
+  for (const char* separator : {" & ", ", ", " feat.", " feat ", " featuring ", " x ", " with "})
+    if (const size_t at = Lower(out).find(separator); at != std::string::npos) out.erase(at);
+  out = Trim(out);
+  return out.empty() ? artist : out;
+}
+
+int PickLyrics(const json::Value& results, double seconds) {
+  constexpr double kTolerance = 6;
+  int best = -1, usable = 0, last = -1;
+  std::pair<int, double> bestRank;
+  const auto& items = results.Items();
+  for (int i = 0; i < (int)items.size(); ++i) {
+    if (!HasLyrics(items[i])) continue;
+    ++usable;
+    last = i;
+    const double gap = seconds > 0 ? std::fabs(items[i]["duration"].Num(HUGE_VAL) - seconds) : 0;
+    if (gap > kTolerance) continue;
+    const std::pair<int, double> rank{items[i]["syncedLyrics"].Str().empty() ? 1 : 0, gap};
+    if (best < 0 || rank < bestRank) { best = i; bestRank = rank; }
+  }
+  return best >= 0 ? best : usable == 1 ? last : -1;
+}
+
 const LyricsPage& GetLyrics(const Song& song) {
   LyricsPage& page = g_lyrics[song.id];
   if (page.state != Load::Idle) return page;
   page.state = Load::Loading;
+  auto search = std::make_shared<LyricsSearch>();
+  search->songId = song.id;
+  search->seconds = song.durationMs / 1000.0;
+  search->attempts = {{CleanTitle(song.title), LeadArtist(song.artist)}};
+  if (search->attempts[0] != std::pair(song.title, song.artist)) search->attempts.push_back({song.title, song.artist});
+
   std::string url = "https://lrclib.net/api/get?track_name=" + net::UrlEncode(song.title)
       + "&artist_name=" + net::UrlEncode(song.artist)
       + "&album_name=" + net::UrlEncode(song.album);
   if (song.durationMs > 0) url += "&duration=" + std::to_string(song.durationMs / 1000);
-  net::Get(url, [id = song.id](net::Response& r) {
-    LyricsPage& p = g_lyrics[id];
-    if (r.status == 404) { p.state = Load::Ready; return; }
+  net::Get(url, [search](net::Response& r) {
     bool ok = false;
     const json::Value root = json::Value::Parse(r.body, &ok);
-    if (r.status != 200 || !ok || root.type() != json::Value::Type::Object) {
-      p.state = Load::Failed;
-      return;
+    if (r.status == 0 || (r.status == 200 && (!ok || root.type() != json::Value::Type::Object))) {
+      g_lyrics[search->songId].state = Load::Failed;
+    } else if (r.status == 200 && HasLyrics(root)) {
+      ShowLyrics(search->songId, root);
+    } else {
+      search->failed = r.status != 200 && r.status != 404;
+      SearchLyrics(search);
     }
-    p.text = root["plainLyrics"].Str();
-    p.lines = ParseSyncedLyrics(root["syncedLyrics"].Str());
-    p.instrumental = root["instrumental"].Bool();
-    p.state = Load::Ready;
   }, {}, true);
   return page;
 }

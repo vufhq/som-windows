@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 
 namespace som {
 
@@ -6,6 +7,9 @@ namespace som {
 // library.json; see library.h.)
 struct Settings {
   float volume = 0.8f;
+  std::string user; // last signed-in account, used to prefill the login form
+  bool autoUpdate = true; // [update] automatic=0 stops background update checks
+  std::string accent = "white"; // [appearance] accent=, one of theme::kAccents
 };
 
 Settings LoadSettings();

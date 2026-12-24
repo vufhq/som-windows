@@ -92,7 +92,7 @@ void Load() {
   ReadList(root["recent"], g_recent);
   std::vector<Song> albums;
   ReadList(root["recentAlbums"], albums);
-  if (albums.empty()) albums = g_recent; // migrate existing libraries
+  if (root["recentAlbums"].IsNull()) albums = g_recent; // migrate version 1 libraries
   for (auto it = albums.rbegin(); it != albums.rend(); ++it) RememberAlbum(*it);
 }
 
@@ -131,6 +131,30 @@ void AddRecent(const Song& song) {
   g_recent.erase(std::remove_if(g_recent.begin(), g_recent.end(), [&](const Song& s) { return s.id == song.id; }), g_recent.end());
   g_recent.insert(g_recent.begin(), song);
   if (g_recent.size() > kMaxRecent) g_recent.resize(kMaxRecent);
+  Save();
+}
+
+bool IsRecent(int64_t id) {
+  return std::any_of(g_recent.begin(), g_recent.end(), [id](const Song& s) { return s.id == id; });
+}
+
+bool IsRecentAlbum(int64_t id) {
+  return std::any_of(g_recentAlbums.begin(), g_recentAlbums.end(), [id](const Song& s) { return s.albumId == id; });
+}
+
+void RemoveRecent(int64_t id) {
+  std::erase_if(g_recent, [id](const Song& s) { return s.id == id; });
+  Save();
+}
+
+void RemoveRecentAlbum(int64_t id) {
+  std::erase_if(g_recentAlbums, [id](const Song& s) { return s.albumId == id; });
+  Save();
+}
+
+void ClearRecent() {
+  g_recent.clear();
+  g_recentAlbums.clear();
   Save();
 }
 

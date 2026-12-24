@@ -82,9 +82,10 @@ void CleanupDeviceD3D() {
   if (g_device) { g_device->Release(); g_device = nullptr; }
 }
 
-ImFont* AddFont(const wchar_t* file, float px) {
-  // Latin plus Latin Extended, general punctuation and arrows: enough for most artist names.
-  static const ImWchar ranges[] = {0x0020, 0x024F, 0x1E00, 0x1EFF, 0x2010, 0x2044, 0x2190, 0x2199, 0};
+ImFont* AddFont(const wchar_t* file, float px, int oversample = 3) {
+  // Latin plus Latin Extended, general punctuation, the trade mark sign and arrows: enough for
+  // most artist names.
+  static const ImWchar ranges[] = {0x0020, 0x024F, 0x1E00, 0x1EFF, 0x2010, 0x2044, 0x2122, 0x2122, 0x2190, 0x2199, 0};
   ImGuiIO& io = ImGui::GetIO();
   const std::wstring path = g_exeDir + L"\\fonts\\" + file;
   if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -93,21 +94,31 @@ ImFont* AddFont(const wchar_t* file, float px) {
     return io.Fonts->AddFontDefault(&cfg);
   }
   ImFontConfig cfg;
-  cfg.OversampleH = 3;
-  cfg.OversampleV = 2;
+  cfg.OversampleH = oversample;
+  cfg.OversampleV = oversample > 1 ? 2 : 1;
   return io.Fonts->AddFontFromFileTTF(som::Narrow(path).c_str(), px * g_dpi, &cfg, ranges);
 }
 
+ImFont* AddStyle(const som::tokens::type::Style& style) {
+  // Large glyphs need no oversampling, which keeps the atlas small at high DPI.
+  return AddFont(som::Widen(style.file).c_str(), style.size, style.size >= 30 ? 1 : 3);
+}
+
 void BuildFonts() {
+  namespace type = som::tokens::type;
   ImGuiIO& io = ImGui::GetIO();
   io.Fonts->Clear();
-  g_fonts.body = AddFont(L"Inter-Regular.ttf", 14.0f);
-  g_fonts.medium = AddFont(L"Inter-Medium.ttf", 14.0f);
-  g_fonts.detail = AddFont(L"Inter-Regular.ttf", 12.0f);
-  g_fonts.caption = AddFont(L"Inter-Medium.ttf", 10.5f);
-  g_fonts.heading = AddFont(L"Inter-SemiBold.ttf", 20.0f);
-  g_fonts.title = AddFont(L"Inter-SemiBold.ttf", 30.0f);
-  g_fonts.wordmark = AddFont(L"Inter-Medium.ttf", 17.0f);
+  g_fonts.body = AddStyle(type::kBody); // first: ImGui's own widgets use it
+  g_fonts.wordmark = AddStyle(type::kWordmark);
+  g_fonts.hero = AddStyle(type::kHero);
+  g_fonts.display = AddStyle(type::kDisplay);
+  g_fonts.title = AddStyle(type::kTitle);
+  g_fonts.headline = AddStyle(type::kHeadline);
+  g_fonts.bodyStrong = AddStyle(type::kBodyStrong);
+  g_fonts.label = AddStyle(type::kLabel);
+  g_fonts.meta = AddStyle(type::kMeta);
+  g_fonts.caption = AddStyle(type::kCaption);
+  g_fonts.micro = AddStyle(type::kMicro);
   io.FontDefault = g_fonts.body;
   ImGui_ImplDX11_InvalidateDeviceObjects();
   ImGui_ImplDX11_CreateDeviceObjects();
@@ -115,10 +126,14 @@ void BuildFonts() {
   g_fontsDirty = false;
 }
 
+COLORREF ToColorRef(ImU32 col) {
+  return RGB((col >> IM_COL32_R_SHIFT) & 0xFF, (col >> IM_COL32_G_SHIFT) & 0xFF, (col >> IM_COL32_B_SHIFT) & 0xFF);
+}
+
 void ApplyWindowTheme(HWND hwnd) {
   BOOL dark = TRUE;
   DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
-  COLORREF caption = RGB(5, 5, 5), border = RGB(28, 28, 28);
+  COLORREF caption = ToColorRef(theme::kBg), border = RGB(28, 28, 28);
   DwmSetWindowAttribute(hwnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof caption);
   DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &border, sizeof border);
   // A one-pixel frame keeps the system shadow and snap animations on a borderless window.
@@ -131,7 +146,7 @@ LRESULT HitTest(HWND hwnd, LPARAM lParam) {
   ScreenToClient(hwnd, &pt);
   RECT rc;
   GetClientRect(hwnd, &rc);
-  if (!IsZoomed(hwnd)) {
+  if (!IsZoomed(hwnd) && !som::AppFullscreen()) {
     const int b = (int)(6 * g_dpi);
     const bool left = pt.x < b, right = pt.x >= rc.right - b, top = pt.y < b, bottom = pt.y >= rc.bottom - b;
     if (top && left) return HTTOPLEFT;
@@ -144,8 +159,10 @@ LRESULT HitTest(HWND hwnd, LPARAM lParam) {
     if (bottom) return HTBOTTOM;
   }
   const som::Chrome& chrome = som::AppChrome();
-  if (PtInRect(&chrome.caption, pt) && !PtInRect(&chrome.controls, pt)) return HTCAPTION;
-  return HTCLIENT;
+  if (!PtInRect(&chrome.caption, pt) || PtInRect(&chrome.controls, pt)) return HTCLIENT;
+  for (const RECT& hole : chrome.holes)
+    if (PtInRect(&hole, pt)) return HTCLIENT;
+  return HTCAPTION;
 }
 
 LRESULT WINAPI WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -156,7 +173,7 @@ LRESULT WINAPI WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       if (wParam == TRUE) {
         // Remove the standard frame. A maximized window would otherwise overhang the monitor by
         // the resize border, so pull it back in.
-        if (IsZoomed(hwnd)) {
+        if (IsZoomed(hwnd) && !som::AppFullscreen()) {
           auto* p = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
           const UINT dpi = GetDpiForWindow(hwnd);
           const int fx = GetSystemMetricsForDpi(SM_CXFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
@@ -252,7 +269,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
   wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
   wc.hIconSm = wc.hIcon;
   wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-  wc.hbrBackground = CreateSolidBrush(RGB(5, 5, 5)); // no white flash before the first frame
+  wc.hbrBackground = CreateSolidBrush(ToColorRef(theme::kBg)); // no white flash before the first frame
   wc.lpszClassName = kClassName;
   RegisterClassExW(&wc);
 
@@ -346,7 +363,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
     som::AppFrame(g_fonts, g_dpi);
     ImGui::Render();
 
-    const float clear[4] = {5 / 255.0f, 5 / 255.0f, 5 / 255.0f, 1.0f};
+    const ImVec4 bg = ImGui::ColorConvertU32ToFloat4(theme::kBg);
+    const float clear[4] = {bg.x, bg.y, bg.z, 1.0f};
     g_context->OMSetRenderTargets(1, &g_rtv, nullptr);
     g_context->ClearRenderTargetView(g_rtv, clear);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());

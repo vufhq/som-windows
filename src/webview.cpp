@@ -89,6 +89,7 @@ void PlayerHost::Create(HWND parent, const std::wstring& webRoot, const std::wst
                 args->get_ProcessFailedKind(&kind);
                 if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED ||
                     kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE) {
+                  if (onMessage_) onMessage_("{\"ev\":\"reloading\"}");
                   Fail("The player stopped unexpectedly. Reloading.");
                   if (view_) view_->Reload();
                 } else if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) {

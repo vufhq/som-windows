@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <numeric>
@@ -42,14 +43,6 @@ std::string Number(double v) {
   char buf[32];
   snprintf(buf, sizeof buf, "%.3f", v);
   return buf;
-}
-
-// som's API. SOM_API_BASE points the app at another deployment (a preview, or `vercel dev`).
-std::string ApiBase() {
-  char buf[512];
-  size_t n = 0;
-  if (getenv_s(&n, buf, sizeof buf, "SOM_API_BASE") == 0 && n > 1) return buf;
-  return "https://som.vufh.dev";
 }
 
 std::mt19937& Rng() {
@@ -122,7 +115,15 @@ void Player::OnMessage(const std::string& text) {
   if (ev == "ready") {
     ready_ = true;
     Send("{\"cmd\":\"init\",\"volume\":" + Number(volume_) + ",\"muted\":" + (muted_ ? "true" : "false") + "}");
-    if (autoplay_ && Current()) LoadCurrent(true); // a play pressed before the page was up
+    // A play pressed before the page was up, or a song the page lost when it reloaded.
+    if (Current() && (autoplay_ || loadedSong_ || Matching())) LoadCurrent(autoplay_);
+  } else if (ev == "reloading") {
+    // The page died and is starting again: nothing is loaded until it reports ready.
+    ready_ = false;
+    state_ = "idle";
+    loadedSong_ = 0;
+    intentUntil_ = -1;
+    autoplay_ = false;
   } else if (ev == "state") {
     state_ = m["state"].Str();
     if (state_ == "playing") {
@@ -191,6 +192,7 @@ void Player::PlayNext(const Song& song) {
   songs_.push_back(song);
   queueIds_.push_back(nextQueueId_++);
   order_.insert(order_.begin() + pos_ + 1, (int)songs_.size() - 1);
+  Prefetch();
 }
 
 void Player::AddToQueue(const Song& song) {
@@ -198,6 +200,7 @@ void Player::AddToQueue(const Song& song) {
   songs_.push_back(song);
   queueIds_.push_back(nextQueueId_++);
   order_.push_back((int)songs_.size() - 1);
+  Prefetch();
 }
 
 std::vector<Player::QueueItem> Player::Queue() const {
@@ -235,7 +238,7 @@ void Player::PlayQueued(uint64_t id) {
 }
 
 void Player::JumpAhead(int count) {
-  if (order_.empty()) return;
+  if (order_.empty() || count <= 0) return;
   pos_ = std::min(pos_ + count, (int)order_.size() - 1);
   LoadCurrent(true);
 }
@@ -243,6 +246,8 @@ void Player::JumpAhead(int count) {
 void Player::Toggle() {
   if (ShowPlaying()) { Pause(); return; }
   if (!Current()) return;
+  // Pressing play on a song that couldn't be matched looks it up again.
+  if (auto it = matches_.find(Current()->id); it != matches_.end() && it->second.state == Match::State::Failed) matches_.erase(it);
   if (Loaded() && state_ != "error") {
     if (state_ == "ended") Seek(0);
     ExpectPlaying();
@@ -273,6 +278,8 @@ void Player::Previous() {
 }
 
 void Player::Seek(double seconds) {
+  if (!std::isfinite(seconds)) return;
+  seconds = std::clamp(seconds, 0.0, std::max(0.0, Duration()));
   time_ = seconds;
   timeReportedAt_ = Now();
   Send("{\"cmd\":\"seek\",\"t\":" + Number(seconds) + "}");
@@ -312,12 +319,14 @@ void Player::CycleRepeat() {
 void Player::LoadCurrent(bool autoplay) {
   const Song* s = Current();
   if (!s) return;
+  if (loadedSong_) Send("{\"cmd\":\"pause\"}"); // or the last song plays on while this one is matched
   autoplay_ = autoplay;
   if (autoplay) ExpectPlaying();
   time_ = 0;
   timeReportedAt_ = Now();
   duration_ = s->durationMs / 1000.0;
-  if (loadedSong_ != s->id) state_ = "idle";
+  state_ = "idle";
+  startedSong_ = 0;
 
   Match& m = matches_[s->id];
   switch (m.state) {
@@ -334,14 +343,14 @@ void Player::LoadCurrent(bool autoplay) {
 
 void Player::SendLoad(const Song& song) {
   const Match& m = matches_[song.id];
-  if (m.next >= m.videos.size()) return;
+  if (!ready_ || m.next >= m.videos.size()) return; // "ready" loads it once the page is up
   loadedSong_ = song.id;
   Send("{\"cmd\":\"load\",\"videoId\":" + json::Quote(m.videos[m.next]) + ",\"autoplay\":" + (autoplay_ ? "true" : "false") + "}");
 }
 
 void Player::RequestMatch(const Song& song) {
   matches_[song.id].state = Match::State::Pending;
-  const std::string url = ApiBase() + "/api/match?id=" + std::to_string(song.id) + "&title=" + net::UrlEncode(song.title) +
+  const std::string url = net::ApiBase() + "/api/match?id=" + std::to_string(song.id) + "&title=" + net::UrlEncode(song.title) +
                           "&artist=" + net::UrlEncode(song.artist) + "&duration=" + std::to_string(song.durationMs / 1000);
   const int64_t id = song.id;
   net::Get(url, [this, id](net::Response& r) { OnMatch(id, r.status, r.body); }, {}, true);

@@ -90,8 +90,17 @@ const AlbumPage& GetAlbum(int64_t id);
 void RetryAlbum(int64_t id);
 const ArtistPage& GetArtist(int64_t id);
 void RetryArtist(int64_t id);
+// Lyrics come from LRCLIB: the exact entry when its metadata agrees with iTunes', otherwise the best
+// match of a search on the cleaned title and lead artist.
 const LyricsPage& GetLyrics(const Song& song);
 void RetryLyrics(int64_t id);
+// "Deuces (Remix) [feat. Kanye West]" -> "Deuces"; "Song - Single" -> "Song".
+std::string CleanTitle(const std::string& title);
+// The lead artist of "A & B", "A, B" or "A feat. B".
+std::string LeadArtist(const std::string& artist);
+// The best of LRCLIB's search results for a song `seconds` long: synced beats plain, then the
+// closest length. When nothing is close, only a lone result counts. -1 when none will do.
+int PickLyrics(const json::Value& results, double seconds);
 std::vector<LyricLine> ParseSyncedLyrics(const std::string& lrc);
 int ActiveLyricLine(const std::vector<LyricLine>& lines, double seconds);
 const Charts& GetTop();
