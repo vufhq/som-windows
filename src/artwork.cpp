@@ -3,9 +3,12 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <iterator>
 #include <unordered_map>
 #include <vector>
+#include "motion.h"
 #include "net.h"
 
 using Microsoft::WRL::ComPtr;
@@ -20,9 +23,10 @@ struct Entry {
   int lastUsed = 0;
 };
 
-constexpr int kTiers[] = {120, 300, 600};
+constexpr int kTiers[] = {100, 200, 300, 400, 600, 1000}; // the sizes iTunes is asked for
+constexpr int kTierCount = (int)std::size(kTiers);
 constexpr size_t kMaxTextures = 320;
-constexpr double kFadeSeconds = 0.28;
+constexpr double kFadeSeconds = 0.25;
 
 ID3D11Device* g_device = nullptr;
 std::unordered_map<std::string, Entry> g_cache;
@@ -129,33 +133,44 @@ void Shutdown() {
 }
 
 std::string Url(const std::string& base, int size) {
-  const size_t at = base.rfind("100x100bb");
-  if (at == std::string::npos) return base;
-  const std::string s = std::to_string(size);
-  return base.substr(0, at) + s + "x" + s + "bb" + base.substr(at + 9);
+  // Every "/<digits>x<digits>bb" becomes the size wanted.
+  const auto digits = [&](size_t& at) { const size_t from = at; while (at < base.size() && base[at] >= '0' && base[at] <= '9') ++at; return at > from; };
+  std::string out;
+  for (size_t i = 0; i < base.size();) {
+    size_t at = i + 1;
+    if (base[i] == '/' && digits(at) && at < base.size() && base[at] == 'x' && digits(++at) && base.compare(at, 2, "bb") == 0) {
+      const std::string s = std::to_string(size);
+      out += "/" + s + "x" + s + "bb";
+      i = at + 2;
+    } else out += base[i++];
+  }
+  return out;
+}
+
+int PixelSize(float px) {
+  for (int step : kTiers) if (std::ceil(px) <= step) return step;
+  return kTiers[kTierCount - 1];
 }
 
 ImTextureID Get(const std::string& base, float px, float* fade) {
   if (fade) *fade = 1.0f;
   if (base.empty() || !g_device) return 0;
-  int tier = 0;
-  while (tier < 2 && px > kTiers[tier] * 1.1f) ++tier;
-
-  const std::string url = Url(base, kTiers[tier]);
+  const int size = PixelSize(px);
+  const std::string url = Url(base, size);
   auto [it, inserted] = g_cache.try_emplace(url);
   Entry& e = it->second;
   e.lastUsed = g_frame;
   if (inserted) Request(url);
   if (e.state == Entry::State::Ready) {
-    const float f = (float)std::clamp((ImGui::GetTime() - e.readyAt) / kFadeSeconds, 0.0, 1.0);
+    const float f = motion::EaseOut((float)((ImGui::GetTime() - e.readyAt) / kFadeSeconds));
     if (f < 1.0f) g_animating = true;
     if (fade) *fade = f;
     return Texture(e);
   }
   // Until it arrives, any other size of the same artwork will do.
-  for (int other = 2; other >= 0; --other) {
-    if (other == tier) continue;
-    auto alt = g_cache.find(Url(base, kTiers[other]));
+  for (int i = kTierCount - 1; i >= 0; --i) {
+    if (kTiers[i] == size) continue;
+    auto alt = g_cache.find(Url(base, kTiers[i]));
     if (alt != g_cache.end() && alt->second.state == Entry::State::Ready) {
       alt->second.lastUsed = g_frame;
       return Texture(alt->second);

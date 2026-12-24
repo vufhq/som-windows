@@ -23,6 +23,7 @@ struct Manifest {
 bool ParseManifest(std::string_view json, Manifest& out);
 // Like strcmp, over dotted numeric versions: "0.10.0" is newer than "0.9.2".
 int CompareVersions(std::string_view a, std::string_view b);
+std::string Sha256Hex(const std::string& data);
 
 // Clears installers left by earlier updates and, when `automatic`, schedules the first check
 // shortly after launch (then one every few hours). Turning `automatic` off leaves manual checks.

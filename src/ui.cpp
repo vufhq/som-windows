@@ -27,7 +27,7 @@
 #include "catalog.h"
 #include "draw.h"
 #include "json.h"
-#include "library.h"
+#include "legacy_ui.h"
 #include "legacy_net.h"
 #include "net.h"
 #include "player.h"
@@ -544,7 +544,7 @@ float WindowControls(ImDrawList* dl, float W, float h) {
 RECT ToRect(ImVec2 a, ImVec2 b) { return {(LONG)a.x, (LONG)a.y, (LONG)std::ceil(b.x), (LONG)std::ceil(b.y)}; }
 
 char AccountInitial() {
-  for (const char c : g.settings.user)
+  for (const char c : g.settings.email)
     if (isalnum((unsigned char)c)) return (char)toupper((unsigned char)c);
   return 0;
 }
@@ -569,7 +569,7 @@ void TopBar(ImDrawList* dl, const Fonts& f, const Frame& fr) {
     draw::Logo(dl, ac, S(16), Ink(1));
   }
   if (account.pressed) { g.openAccount = true; g.accountAnchor = {ac.x + r, ac.y + r + S(8)}; }
-  if (account.hovered && !g.settings.user.empty()) ImGui::SetTooltip("%s", g.settings.user.c_str());
+  if (account.hovered && !g.settings.email.empty()) ImGui::SetTooltip("%s", g.settings.email.c_str());
   g.chrome.holes[1] = ToRect(ac - ImVec2(r, r), ac + ImVec2(r, r));
 
   // Search
@@ -717,7 +717,7 @@ void SubmitLogin() {
     g.loginBusy = false;
     if (r.status == 200) {
       g.loggedIn = true;
-      g.settings.user = g.loginUser;
+      g.settings.email = g.loginUser;
       SaveSettings(g.settings);
       memset(g.loginPass, 0, sizeof g.loginPass);
       return;
@@ -1934,7 +1934,7 @@ void LyricsDrawer(const Fonts& f, ImVec2 min, ImVec2 max) {
     else if (lyrics.state == Load::Failed) {
       ImGui::TextUnformatted("Lyrics couldn't load. Check your connection and try again.");
       ImGui::Spacing();
-      if (ImGui::Button("Retry", {S(80), S(32)})) catalog::RetryLyrics(id);
+      if (ImGui::Button("Retry", {S(80), S(32)})) catalog::RetryLyrics(*song);
     } else if (lyrics.instrumental) ImGui::TextUnformatted("Instrumental \xE2\x80\x94 no lyrics.");
     else if (!lyrics.lines.empty()) {
       synced = true;
@@ -2178,7 +2178,7 @@ void AccountMenu(const Fonts& f) {
     const float w = S(240);
     const ImVec2 p = ImGui::GetCursorScreenPos();
     dl->AddText(f.micro, Fs(f.micro), {p.x + S(12), p.y + S(8)}, Ink(ink::kTertiary), "Signed in as");
-    draw::TextEllipsis(dl, f.body, Fs(f.body), {p.x + S(12), p.y + S(26)}, Ink(1), g.settings.user.empty() ? "your som account" : g.settings.user.c_str(), w - S(24));
+    draw::TextEllipsis(dl, f.body, Fs(f.body), {p.x + S(12), p.y + S(26)}, Ink(1), g.settings.email.empty() ? "your som account" : g.settings.email.c_str(), w - S(24));
     ImGui::Dummy({w, S(52)});
     MenuDivider(dl, w);
     if (MenuRow(dl, f, "Settings", w)) { g.openSettings = true; ImGui::CloseCurrentPopup(); }
@@ -2288,7 +2288,7 @@ void SettingsDialog(const Fonts& f, float W, float H) {
     y += Fs(f.caption) + S(12);
     const char* logout = "Log out";
     const float lw = draw::TextWidth(f.label, Fs(f.label), logout);
-    draw::TextEllipsis(dl, f.body, Fs(f.body), {x, y}, Ink(1), g.settings.user.empty() ? "Signed in" : g.settings.user.c_str(), w - lw - S(20));
+    draw::TextEllipsis(dl, f.body, Fs(f.body), {x, y}, Ink(1), g.settings.email.empty() ? "Signed in" : g.settings.email.c_str(), w - lw - S(20));
     if (LinkText(dl, "##settingslogout", f.label, Fs(f.label), {x + w - lw, y}, logout, lw, 1.0f)) {
       ImGui::CloseCurrentPopup();
       LogOut();
@@ -2532,7 +2532,7 @@ void FullLyricsPanel(ImDrawList* dl, const Fonts& f, float size, const Song& son
     const ImVec2 mid = (min + max) / 2;
     CenteredNote(dl, f.title, min, {max.x, max.y - S(60)}, "Lyrics couldn't load.", ink::kSecondary);
     const float pw = PillWidth(f.label, "Try again", true);
-    if (Pill(dl, "##fulllyricsretry", f.label, {mid.x - pw / 2, mid.y}, "Try again", PillKind::Outline, true, Icon::Repeat)) catalog::RetryLyrics(song.id);
+    if (Pill(dl, "##fulllyricsretry", f.label, {mid.x - pw / 2, mid.y}, "Try again", PillKind::Outline, true, Icon::Repeat)) catalog::RetryLyrics(song);
   } else if (lyrics.instrumental) {
     CenteredNote(dl, f.title, min, max, "Instrumental", ink::kSecondary);
   } else if (!lyrics.lines.empty()) {
@@ -2906,8 +2906,8 @@ void AppInit(HWND hwnd, PlayerHost* host, ID3D11Device* device) {
   g.player.Attach(host, g.settings.volume);
   g.player.onSongStarted = [](const Song& s) { library::AddRecent(s); };
   if (!library::Recent().empty()) g.player.Restore(library::Recent().front());
-  const size_t userLen = std::min(g.settings.user.size(), sizeof g.loginUser - 1);
-  memcpy(g.loginUser, g.settings.user.data(), userLen);
+  const size_t userLen = std::min(g.settings.email.size(), sizeof g.loginUser - 1);
+  memcpy(g.loginUser, g.settings.email.data(), userLen);
   g.loginUser[userLen] = 0;
   update::Init(g.settings.autoUpdate);
 }

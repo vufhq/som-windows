@@ -1,6 +1,5 @@
 #include "player.h"
 #include <windows.h>
-#include <shlobj.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -8,6 +7,7 @@
 #include <numeric>
 #include <random>
 #include "imgui.h"
+#include "files.h"
 #include "json.h"
 #include "legacy_net.h"
 #include "net.h"
@@ -21,15 +21,8 @@ double Now() { return ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0; }
 // %LOCALAPPDATA%\som\player.log: what the player page and the match service said this session.
 void Log(const std::string& line) {
   static const std::wstring path = [] {
-    PWSTR local = nullptr;
-    std::wstring p;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
-      p = std::wstring(local) + L"\\som";
-      CreateDirectoryW(p.c_str(), nullptr);
-      p += L"\\player.log";
-      DeleteFileW(p.c_str()); // one session per log
-    }
-    CoTaskMemFree(local);
+    std::wstring p = files::Local();
+    if (!p.empty()) { p += L"\\player.log"; files::Remove(p); } // one session per log
     return p;
   }();
   if (path.empty()) return;
@@ -354,7 +347,7 @@ void Player::RequestMatch(const Song& song) {
   const std::string url = net::ApiBase() + "/api/match?id=" + std::to_string(song.id) + "&title=" + net::UrlEncode(song.title) +
                           "&artist=" + net::UrlEncode(song.artist) + "&duration=" + std::to_string(song.durationMs / 1000);
   const int64_t id = song.id;
-  net::Get(url, [this, id](net::Response& r) { OnMatch(id, r.status, r.body); });
+  net::GetMatch(url, [this, id](net::Response& r) { OnMatch(id, r.status, r.body); });
 }
 
 void Player::OnMatch(int64_t id, int status, const std::string& body) {

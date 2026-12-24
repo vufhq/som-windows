@@ -3,16 +3,20 @@
 
 namespace som {
 
-// Per-user preferences, kept in %APPDATA%\som\settings.ini. (Liked and recent songs live in
-// library.json; see library.h.)
+// Preferences, in %APPDATA%\som\settings.ini. The music server's key and access token are secrets
+// (see secrets.h) and never written here.
 struct Settings {
   float volume = 0.8f;
-  std::string user; // last signed-in account, used to prefill the login form
-  bool autoUpdate = true; // [update] automatic=0 stops background update checks
-  std::string accent = "white"; // [appearance] accent=, one of theme::kAccents
+  bool autoplay = true;           // when the queue runs out, keep playing similar songs
+  std::string libraryServer;      // the music server at home, such as http://<server-ip>:4533
+  std::string libraryAwayServer;  // its https:// address for everywhere else
+  std::string accent = "white";   // one of theme::kAccents
+  std::string email;              // of the last sign-in, to fill in the form
+  bool autoUpdate = true;
 };
 
 Settings LoadSettings();
+// Leaves any line it doesn't know as it was.
 void SaveSettings(const Settings& settings);
 
 } // namespace som

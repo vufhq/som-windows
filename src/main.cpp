@@ -16,6 +16,7 @@
 #include "app.h"
 #include "artwork.h"
 #include "async.h"
+#include "files.h"
 #include "net.h"
 #include "theme.h"
 #include "util.h"
@@ -247,19 +248,18 @@ DWORD SleepMs(long long ms) {
 }
 
 std::wstring WebViewDataDir() {
-  PWSTR local = nullptr;
-  std::wstring dir;
-  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) dir = std::wstring(local) + L"\\som\\WebView2";
-  CoTaskMemFree(local);
-  return dir;
+  const std::wstring local = som::files::Local();
+  return local.empty() ? local : local + L"\\WebView2";
 }
 
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
-  // One som at a time: a second launch brings the running window forward.
-  HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\som.desktop.instance");
-  if (GetLastError() == ERROR_ALREADY_EXISTS) {
+  // One som at a time: a second launch brings the running window forward. One trying out another
+  // profile (SOM_PROFILE_DIR) runs beside it.
+  const bool ownProfile = GetEnvironmentVariableW(L"SOM_PROFILE_DIR", nullptr, 0) > 0;
+  HANDLE mutex = CreateMutexW(nullptr, TRUE, ownProfile ? nullptr : L"Local\\som.desktop.instance");
+  if (!ownProfile && GetLastError() == ERROR_ALREADY_EXISTS) {
     if (HWND existing = FindWindowW(kClassName, nullptr)) {
       if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
       SetForegroundWindow(existing);

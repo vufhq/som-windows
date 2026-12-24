@@ -19,6 +19,11 @@ template <class T> std::string Show(const T& value) {
   if constexpr (requires(std::ostringstream& s) { s << value; }) { std::ostringstream s; s.precision(17); s << value; return s.str(); }
   else return "(value)";
 }
+template <class T> std::string Show(const std::vector<T>& list) {
+  std::string out;
+  for (const T& item : list) out += (out.empty() ? "" : ", ") + Show(item);
+  return "[" + out + "]";
+}
 template <class A, class B> void Equal(const A& a, const B& b, const char* text, const char* file, int line) {
   if (!(a == b)) Fail(file, line, std::string(text) + "\n      got      " + Show(a) + "\n      expected " + Show(b));
 }

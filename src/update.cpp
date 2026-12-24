@@ -2,11 +2,11 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <shellapi.h>
-#include <shlobj.h>
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <memory>
+#include "files.h"
 #include "json.h"
 #include "net.h"
 #include "util.h"
@@ -43,14 +43,10 @@ std::string ManifestUrl() {
 }
 
 std::wstring UpdateDir(bool create) {
-  PWSTR local = nullptr;
-  std::wstring dir;
-  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) dir = std::wstring(local) + L"\\som";
-  CoTaskMemFree(local);
+  std::wstring dir = files::Local();
   if (dir.empty()) return {};
-  if (create) CreateDirectoryW(dir.c_str(), nullptr);
   dir += L"\\updates";
-  if (create) CreateDirectoryW(dir.c_str(), nullptr);
+  if (create) files::MakeFolder(dir);
   return dir;
 }
 
@@ -70,23 +66,6 @@ bool AllowedUrl(std::string_view url) {
   for (const char* local : {"http://127.0.0.1:", "http://127.0.0.1/", "http://localhost:", "http://localhost/"})
     if (url.rfind(local, 0) == 0) return true;
   return false;
-}
-
-std::string Sha256Hex(const std::string& data) {
-  BCRYPT_ALG_HANDLE alg = nullptr;
-  BCRYPT_HASH_HANDLE hash = nullptr;
-  unsigned char digest[32];
-  std::string hex;
-  if (BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0)) &&
-      BCRYPT_SUCCESS(BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0)) &&
-      BCRYPT_SUCCESS(BCryptHashData(hash, (PUCHAR)data.data(), (ULONG)data.size(), 0)) &&
-      BCRYPT_SUCCESS(BCryptFinishHash(hash, digest, sizeof digest, 0))) {
-    static const char kHex[] = "0123456789abcdef";
-    for (unsigned char b : digest) { hex += kHex[b >> 4]; hex += kHex[b & 15]; }
-  }
-  if (hash) BCryptDestroyHash(hash);
-  if (alg) BCryptCloseAlgorithmProvider(alg, 0);
-  return hex;
 }
 
 bool WriteAll(const std::wstring& path, const std::string& data) {
@@ -120,6 +99,23 @@ void Download() {
 }
 
 } // namespace
+
+std::string Sha256Hex(const std::string& data) {
+  BCRYPT_ALG_HANDLE alg = nullptr;
+  BCRYPT_HASH_HANDLE hash = nullptr;
+  unsigned char digest[32];
+  std::string hex;
+  if (BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0)) &&
+      BCRYPT_SUCCESS(BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0)) &&
+      BCRYPT_SUCCESS(BCryptHashData(hash, (PUCHAR)data.data(), (ULONG)data.size(), 0)) &&
+      BCRYPT_SUCCESS(BCryptFinishHash(hash, digest, sizeof digest, 0))) {
+    static const char kHex[] = "0123456789abcdef";
+    for (unsigned char b : digest) { hex += kHex[b >> 4]; hex += kHex[b & 15]; }
+  }
+  if (hash) BCryptDestroyHash(hash);
+  if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+  return hex;
+}
 
 bool ParseManifest(std::string_view text, Manifest& out) {
   if (text.rfind("\xEF\xBB\xBF", 0) == 0) text.remove_prefix(3);
