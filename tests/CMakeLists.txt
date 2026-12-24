@@ -27,6 +27,20 @@ add_executable(som_model_tests model_tests.cpp ${CMAKE_SOURCE_DIR}/src/draw.cpp)
 target_link_libraries(som_model_tests PRIVATE som_core imgui)
 som_test(model som_model_tests)
 
+# What the app draws, checked and looked at without a window.
+add_library(som_offscreen STATIC offscreen.cpp ${IMGUI_DIR}/backends/imgui_impl_dx11.cpp)
+target_include_directories(som_offscreen PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(som_offscreen PRIVATE SOM_TEST_FONTS=L"${CMAKE_SOURCE_DIR}/third_party/inter")
+target_link_libraries(som_offscreen PUBLIC som_look d3dcompiler)
+add_executable(som_look_sheet look_sheet.cpp)
+target_link_libraries(som_look_sheet PRIVATE som_offscreen)
+target_link_options(som_look_sheet PRIVATE /ENTRY:wmainCRTStartup)
+add_executable(som_look_tests test_main.cpp look_tests.cpp)
+target_link_libraries(som_look_tests PRIVATE som_offscreen)
+foreach(group smoke seersucker type effects)
+  som_test(${group} som_look_tests ${group})
+endforeach()
+
 # For trying the app by hand: a music server and an account service that never leave this PC.
 add_executable(som_fake_server fake_server_main.cpp fake_account.cpp fake_http.cpp fake_music.cpp)
 target_compile_definitions(som_fake_server PRIVATE SOM_TEST_AUDIO="${CMAKE_CURRENT_SOURCE_DIR}/audio")

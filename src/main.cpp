@@ -121,8 +121,6 @@ void BuildFonts() {
   g_fonts.caption = AddStyle(type::kCaption);
   g_fonts.micro = AddStyle(type::kMicro);
   io.FontDefault = g_fonts.body;
-  ImGui_ImplDX11_InvalidateDeviceObjects();
-  ImGui_ImplDX11_CreateDeviceObjects();
   som::AppApplyStyle(g_dpi);
   g_fontsDirty = false;
 }

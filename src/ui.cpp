@@ -111,7 +111,7 @@ struct State {
 State g;
 
 inline float S(float v) { return v * g.dpi; }
-inline float Fs(ImFont* f) { return f->FontSize; }
+inline float Fs(ImFont* f) { return f->LegacySize; }
 float Time() { return (float)ImGui::GetTime(); }
 
 // Eases toward `target`, frame-rate independent. Keeps the loop drawing until it settles.
@@ -381,7 +381,7 @@ bool Pill(ImDrawList* dl, const char* id, ImFont* font, ImVec2 pos, const char* 
     fg = OnAccent();
   } else {
     if (h.hover > 0.001f) dl->AddRectFilled(pos, max, Accent(ink::kHover * h.hover), r);
-    dl->AddRect(pos, max, Accent(ink::kLine + (0.4f - ink::kLine) * h.hover), r, 0, S(1));
+    dl->AddRect(pos, max, Accent(ink::kLine + (0.4f - ink::kLine) * h.hover), r, S(1), 0);
     fg = Accent();
   }
   float x = pos.x + S(18);
@@ -458,7 +458,7 @@ bool PlayDisc(ImDrawList* dl, const char* id, ImVec2 c, float diameter, bool pla
     // Finding the song on the music server.
     const float t = Time() * 5.0f;
     dl->PathArcTo(c, r + S(5), t, t + 1.9f, 32);
-    dl->PathStroke(Ink(0.7f), 0, S(2));
+    dl->PathStroke(Ink(0.7f), S(2), 0);
     g.animating = true;
   }
   return enabled && h.pressed;
@@ -477,7 +477,7 @@ bool Toggle(ImDrawList* dl, const char* id, ImVec2 pos, bool on) {
   const Hit h = HitArea(id, pos, size);
   const float t = Anim(ImGui::GetID((std::string(id) + "#knob").c_str()), on ? 1.0f : 0.0f);
   dl->AddRectFilled(pos, pos + size, draw::Mix(theme::kSurface4, Accent(), t), size.y / 2);
-  if (h.hover > 0.01f && !on) dl->AddRect(pos, pos + size, Ink(0.2f * h.hover), size.y / 2, 0, S(1));
+  if (h.hover > 0.01f && !on) dl->AddRect(pos, pos + size, Ink(0.2f * h.hover), size.y / 2, S(1), 0);
   const float r = size.y / 2 - S(3);
   dl->AddCircleFilled({pos.x + size.y / 2 + (size.x - size.y) * t, pos.y + size.y / 2}, r, draw::Mix(Ink(0.85f), OnAccent(), t), 24);
   return h.pressed;
@@ -568,7 +568,7 @@ void TopBar(ImDrawList* dl, const Fonts& f, const Frame& fr) {
   const float focus = Anim(ImGui::GetID("##searchfocus"), g.searchActive ? 1.0f : 0.0f);
   const float hover = RegionHover("##searchhover", sMin, sMax);
   dl->AddRectFilled(sMin, sMax, draw::WithAlpha(theme::kSurface2, 0.82f + 0.18f * std::max(focus, hover)), fieldH / 2);
-  dl->AddRect(sMin, sMax, Ink(ink::kLine + 0.08f * hover + 0.25f * focus), fieldH / 2, 0, S(1));
+  dl->AddRect(sMin, sMax, Ink(ink::kLine + 0.08f * hover + 0.25f * focus), fieldH / 2, S(1), 0);
   draw::DrawIcon(dl, Icon::Search, {x + S(24), sMin.y + fieldH / 2}, S(18), Ink(ink::kSecondary + (1 - ink::kSecondary) * focus));
   ImGui::SetCursorScreenPos({x + S(44), sMin.y + (fieldH - (Fs(f.body) + S(12))) / 2});
   ImGui::SetNextItemWidth(w - S(62));
@@ -733,7 +733,7 @@ void LoginScreen(ImDrawList* dl, const Fonts& f, ImVec2 min, ImVec2 max) {
     const ImVec2 a{x, y}, b{x + cw, y + fieldH};
     const float amt = Anim(ImGui::GetID((std::string(id) + "#ring").c_str()), wasActive ? 1.0f : 0.0f);
     dl->AddRectFilled(a, b, theme::kSurface2, fieldH / 2);
-    dl->AddRect(a, b, Ink(ink::kLine + 0.3f * amt), fieldH / 2, 0, S(1));
+    dl->AddRect(a, b, Ink(ink::kLine + 0.3f * amt), fieldH / 2, S(1), 0);
     ImGui::SetCursorScreenPos({a.x + S(20), y + (fieldH - (Fs(f.body) + S(12))) / 2});
     ImGui::SetNextItemWidth(cw - S(40));
     if (focus) { ImGui::SetKeyboardFocusHere(); g.loginFocusUser = false; }
@@ -1092,7 +1092,7 @@ bool LibraryCard(ImDrawList* dl, const Fonts& f, const Card& c, ImVec2 a, ImVec2
   }
   FadeUp(dl, a, b, r, IM_COL32(0, 0, 0, c.aurora ? 150 : 215), a.y + ht * 0.3f);
   if (h.hover > 0.001f) dl->AddRectFilled(a, b, Ink(ink::kHover * h.hover), r);
-  dl->AddRect(a, b, Ink(ink::kHairline + (ink::kLine - ink::kHairline) * h.hover), r, 0, S(1));
+  dl->AddRect(a, b, Ink(ink::kHairline + (ink::kLine - ink::kHairline) * h.hover), r, S(1), 0);
 
   draw::DrawIcon(dl, c.icon, {b.x - S(26), a.y + S(26)}, S(tk::size::kIcon), Ink(1));
   const float pad = S(18);
@@ -1380,7 +1380,7 @@ void TopResult(ImDrawList* dl, const Fonts& f, Layout& l, const std::vector<Song
   const ImVec2 a{l.x, l.y}, b{l.x + l.w, l.y + h};
   const Hit card = HitArea("##topresult", a, b - a, true);
   dl->AddRectFilled(a, b, draw::Mix(theme::kSurface, theme::kSurface2, card.hover), S(tk::radius::kLg));
-  dl->AddRect(a, b, col::kLineSubtle, S(tk::radius::kLg), 0, S(1));
+  dl->AddRect(a, b, col::kLineSubtle, S(tk::radius::kLg), S(1), 0);
   Art(dl, s.artwork, s.albumId, a + ImVec2(pad, pad), art, S(tk::radius::kSm));
   const float tx = a.x + pad + art + S(22);
   const bool current = IsCurrent(s.id) && Playing();
@@ -1521,9 +1521,9 @@ void ArtistView(ImDrawList* dl, const Fonts& f, Layout& l, int64_t id) {
     float fade = 0;
     if (const ImTextureID texture = artwork::Get(p.albums[i].artwork, side, &fade)) {
       const ImVec2 uv{(1 - tileW / side) / 2, (1 - bannerH / side) / 2};
-      const ImDrawFlags corners = (i == 0 ? ImDrawFlags_RoundCornersLeft : 0) | (i == covers - 1 ? ImDrawFlags_RoundCornersRight : 0);
+      const ImDrawFlags corners = (i == 0 ? ImDrawFlags_RoundLeft : 0) | (i == covers - 1 ? ImDrawFlags_RoundRight : 0);
       dl->AddImageRounded(texture, {l.x + i * tileW, l.y}, {l.x + (i + 1) * tileW, l.y + bannerH}, uv, {1 - uv.x, 1 - uv.y}, Ink(fade),
-                          corners ? r : 0.0f, corners ? corners : ImDrawFlags_RoundCornersNone);
+                          corners ? r : 0.0f, corners ? corners : ImDrawFlags_RoundNone);
     }
   }
   FadeUp(dl, bannerMin, bannerMax, r, theme::kBg, bannerMin.y - bannerH * 0.4f);
@@ -1683,7 +1683,7 @@ void MainContent(const Fonts& f, ImVec2 min, ImVec2 max, float rightPad) {
 void NowPanel(ImDrawList* dl, const Fonts& f, ImVec2 a, ImVec2 b) {
   const float r = S(tk::radius::kXl);
   dl->AddRectFilled(a, b, theme::kSurface, r);
-  dl->AddRect(a, b, col::kLineSubtle, r, 0, S(1));
+  dl->AddRect(a, b, col::kLineSubtle, r, S(1), 0);
   const float pad = S(24);
   const float x = a.x + pad, w = b.x - a.x - 2 * pad;
   float y = a.y + pad;
@@ -1848,7 +1848,7 @@ void DrawerCard(ImDrawList* dl, ImVec2 a, ImVec2 b) {
   const float r = S(tk::radius::kXl);
   dl->AddRectFilled(a + ImVec2(0, S(10)), b + ImVec2(0, S(14)), IM_COL32(0, 0, 0, 90), r + S(6));
   dl->AddRectFilled(a, b, theme::kSurface, r);
-  dl->AddRect(a, b, col::kLineSubtle, r, 0, S(1));
+  dl->AddRect(a, b, col::kLineSubtle, r, S(1), 0);
 }
 
 void FadeChild(ImDrawList* dl, int firstVertex, float alpha) {
@@ -1893,7 +1893,7 @@ void LyricsDrawer(const Fonts& f, ImVec2 min, ImVec2 max) {
     g.lyricsLastTime = -100;
   }
   bool synced = false;
-  ImGui::PushFont(f.body);
+  ImGui::PushFont(f.body, f.body->LegacySize);
   ImGui::PushTextWrapPos(0);
   if (!song) ImGui::TextUnformatted("Play a song to see its lyrics.");
   else {
@@ -2188,7 +2188,7 @@ void AccentPicker(ImDrawList* dl, const Fonts& f, ImVec2 pos, float width) {
     dl->AddCircleFilled(c, r * (h.held ? 0.92f : 1.0f + 0.06f * h.hover), choice.color, 40);
     if (on) {
       const ImVec2 tick[] = {c + ImVec2(-S(5), S(0.5f)), c + ImVec2(-S(1.5f), S(4)), c + ImVec2(S(5), -S(4))};
-      dl->AddPolyline(tick, 3, choice.on, 0, S(2));
+      dl->AddPolyline(tick, 3, choice.on, S(2), 0);
     }
     const float w = draw::TextWidth(f.micro, Fs(f.micro), choice.title);
     dl->AddText(f.micro, Fs(f.micro), {c.x - w / 2, pos.y + 2 * r + S(8)}, Ink(on ? 1.0f : ink::kSecondary + (1 - ink::kSecondary) * h.hover), choice.title);
@@ -2583,7 +2583,7 @@ void FullQueue(ImDrawList* dl, const Fonts& f, ImVec2 min, ImVec2 max) {
 void Glass(ImDrawList* dl, ImVec2 a, ImVec2 b, float hover = 0) {
   const float r = (b.y - a.y) / 2;
   dl->AddRectFilled(a, b, Ink(0.08f + 0.05f * hover), r);
-  dl->AddRect(a, b, Ink(0.10f), r, 0, S(1));
+  dl->AddRect(a, b, Ink(0.10f), r, S(1), 0);
 }
 
 bool GlassButton(ImDrawList* dl, const char* id, Icon icon, ImVec2 pos, ImVec2 size, float iconSize) {
@@ -2675,7 +2675,7 @@ void FullControls(ImDrawList* dl, const Fonts& f, const Song& s, ImVec2 pos, flo
   if (g.app->player.Matching()) {
     const float t = Time() * 5.0f;
     dl->PathArcTo(playC, S(30), t, t + 1.9f, 32);
-    dl->PathStroke(Ink(0.6f), 0, S(2));
+    dl->PathStroke(Ink(0.6f), S(2), 0);
     g.animating = true;
   }
   if (Glyph(dl, "##fullnext", Icon::Next, c0 + ImVec2(3 * step, 0), S(32), 1.0f)) g.app->player.Next();
@@ -2791,7 +2791,7 @@ void ErrorToast(const Fonts& f, float left, float right, float bottom) {
   const ImVec2 size{tw + S(40), S(42)};
   const ImVec2 a{(left + right - size.x) / 2, bottom - size.y - S(18) + S(6) * (1 - alpha)};
   dl->AddRectFilled(a, a + size, draw::WithAlpha(theme::kSurface3, alpha), size.y / 2);
-  dl->AddRect(a, a + size, Ink(ink::kLine * alpha), size.y / 2, 0, S(1));
+  dl->AddRect(a, a + size, Ink(ink::kLine * alpha), size.y / 2, S(1), 0);
   dl->AddText(f.body, Fs(f.body), a + ImVec2(S(20), (size.y - Fs(f.body)) / 2), Ink(alpha), message.c_str());
 }
 

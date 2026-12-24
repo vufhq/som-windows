@@ -94,6 +94,40 @@ add_library(imgui STATIC
 )
 target_include_directories(imgui PUBLIC ${IMGUI_DIR} ${IMGUI_DIR}/backends)
 
+# How som looks, without its screens: words and symbols, the smoke, the genre cards and glass. The shaders are
+# compiled here, so the app never waits for them.
+find_program(SOM_FXC fxc REQUIRED PATHS "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64"
+  "$ENV{WindowsSdkVerBinPath}/x64" DOC "The HLSL compiler that comes with the Windows SDK")
+set(SOM_SHADERS)
+function(som_shader file profile)
+  foreach(entry ${ARGN})
+    set(out ${CMAKE_BINARY_DIR}/shaders/shaders/${entry}.h)
+    add_custom_command(OUTPUT ${out}
+      COMMAND ${SOM_FXC} /nologo /T ${profile} /E ${entry} /O3 /WX /Fh ${out} /Vn k_${entry} ${CMAKE_SOURCE_DIR}/src/shaders/${file}
+      DEPENDS src/shaders/${file} src/shaders/screen.hlsli VERBATIM)
+    list(APPEND SOM_SHADERS ${out})
+  endforeach()
+  set(SOM_SHADERS ${SOM_SHADERS} PARENT_SCOPE)
+endfunction()
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/shaders/shaders)
+som_shader(screen.hlsl vs_4_0 screen_vertex)
+som_shader(glass.hlsl ps_4_0 glass_shrink glass_blur)
+som_shader(seersucker.hlsl ps_4_0 seersucker_field seersucker_post)
+som_shader(smoke.hlsl ps_4_0 smoke_colour)
+som_shader(smoke.hlsl cs_5_0 smoke_advect smoke_divergence smoke_pressure smoke_project smoke_resample)
+
+add_library(som_look STATIC
+  src/backdrop.cpp
+  src/gpu.cpp
+  src/icons.cpp
+  src/seersucker.cpp
+  src/smoke.cpp
+  src/type.cpp
+  ${SOM_SHADERS}
+)
+target_include_directories(som_look PRIVATE ${CMAKE_BINARY_DIR}/shaders)
+target_link_libraries(som_look PUBLIC som_core imgui d3d11 d2d1 dwrite windowscodecs)
+
 add_executable(som WIN32
   src/main.cpp
   src/ui.cpp
@@ -103,7 +137,7 @@ add_executable(som WIN32
   ${IMGUI_DIR}/backends/imgui_impl_win32.cpp
   ${IMGUI_DIR}/backends/imgui_impl_dx11.cpp
 )
-target_link_libraries(som PRIVATE som_core imgui
+target_link_libraries(som PRIVATE som_core som_look imgui
   d3d11 dxgi d3dcompiler dwmapi shlwapi version)
 
 # The app loads its fonts from beside the executable. Run on every build, including when only they changed.

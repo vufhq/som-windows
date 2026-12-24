@@ -115,10 +115,10 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
     case Icon::Shuffle:
       dl->PathLineTo(g(3, 7)); dl->PathLineTo(g(7, 7));
       dl->PathBezierCubicCurveTo(g(12, 7), g(12, 17), g(17, 17)); dl->PathLineTo(g(20.5f, 17));
-      dl->PathStroke(col, 0, stroke);
+      dl->PathStroke(col, stroke, 0);
       dl->PathLineTo(g(3, 17)); dl->PathLineTo(g(7, 17));
       dl->PathBezierCubicCurveTo(g(12, 17), g(12, 7), g(17, 7)); dl->PathLineTo(g(20.5f, 7));
-      dl->PathStroke(col, 0, stroke);
+      dl->PathStroke(col, stroke, 0);
       dl->AddTriangleFilled(g(18, 4), g(21.5f, 7), g(18, 10), col);
       dl->AddTriangleFilled(g(18, 14), g(21.5f, 17), g(18, 20), col);
       break;
@@ -127,12 +127,12 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
       dl->PathLineTo(g(4, 13));
       dl->PathArcTo(g(8, 9), 4 * g.k(), kPi, kPi * 1.5f);
       dl->PathLineTo(g(18, 5));
-      dl->PathStroke(col, 0, stroke);
+      dl->PathStroke(col, stroke, 0);
       dl->AddTriangleFilled(g(17, 2), g(20.5f, 5), g(17, 8), col);
       dl->PathLineTo(g(20, 11));
       dl->PathArcTo(g(16, 15), 4 * g.k(), 0, kPi * 0.5f);
       dl->PathLineTo(g(6, 19));
-      dl->PathStroke(col, 0, stroke);
+      dl->PathStroke(col, stroke, 0);
       dl->AddTriangleFilled(g(7, 16), g(3.5f, 19), g(7, 22), col);
       if (icon == Icon::RepeatOne) {
         dl->AddLine(g(12, 9.5f), g(12, 14.5f), col, stroke);
@@ -141,7 +141,7 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
       break;
     case Icon::Heart:
       HeartPath(dl, c, size);
-      dl->PathStroke(col, ImDrawFlags_Closed, std::max(1.0f, size * 0.062f));
+      dl->PathStroke(col, std::max(1.0f, size * 0.062f), ImDrawFlags_Closed);
       break;
     case Icon::HeartFilled:
       HeartPath(dl, c, size);
@@ -152,8 +152,8 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
       const ImVec2 body[] = {g(3, 9), g(7, 9), g(12, 4.5f), g(12, 19.5f), g(7, 15), g(3, 15)};
       dl->AddConcavePolyFilled(body, 6, col);
       if (icon == Icon::Volume) {
-        dl->PathArcTo(g(12, 12), 4 * g.k(), -kPi / 4, kPi / 4); dl->PathStroke(col, 0, stroke);
-        dl->PathArcTo(g(12, 12), 7.5f * g.k(), -kPi / 3.2f, kPi / 3.2f); dl->PathStroke(col, 0, stroke);
+        dl->PathArcTo(g(12, 12), 4 * g.k(), -kPi / 4, kPi / 4); dl->PathStroke(col, stroke, 0);
+        dl->PathArcTo(g(12, 12), 7.5f * g.k(), -kPi / 3.2f, kPi / 3.2f); dl->PathStroke(col, stroke, 0);
       } else {
         dl->AddLine(g(15.5f, 9), g(21.5f, 15), col, stroke);
         dl->AddLine(g(21.5f, 9), g(15.5f, 15), col, stroke);
@@ -166,7 +166,7 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
       const ImVec2 pts[] = {g(4, 10.2f), g(12, 3.8f), g(20, 10.2f), g(20, 20), g(14.6f, 20), g(14.6f, 14.4f),
                             g(9.4f, 14.4f), g(9.4f, 20), g(4, 20)};
       if (icon == Icon::HomeFilled) dl->AddConcavePolyFilled(pts, 9, col);
-      dl->AddPolyline(pts, 9, col, ImDrawFlags_Closed, stroke);
+      dl->AddPolyline(pts, 9, col, stroke, ImDrawFlags_Closed);
       break;
     }
     case Icon::Discover:
@@ -174,14 +174,14 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
       dl->AddCircle(g(12, 12), 8.8f * g.k(), col, 0, stroke);
       const ImVec2 needle[] = {g(15.9f, 8.1f), g(13.4f, 13.4f), g(8.1f, 15.9f), g(10.6f, 10.6f)};
       if (icon == Icon::DiscoverFilled) dl->AddConvexPolyFilled(needle, 4, col);
-      dl->AddPolyline(needle, 4, col, ImDrawFlags_Closed, stroke);
+      dl->AddPolyline(needle, 4, col, stroke, ImDrawFlags_Closed);
       break;
     }
     case Icon::Library:
     case Icon::LibraryFilled: {
       const ImVec2 pts[] = {g(6.5f, 3.8f), g(17.5f, 3.8f), g(17.5f, 20.4f), g(12, 16.3f), g(6.5f, 20.4f)};
       if (icon == Icon::LibraryFilled) dl->AddConcavePolyFilled(pts, 5, col);
-      dl->AddPolyline(pts, 5, col, ImDrawFlags_Closed, stroke);
+      dl->AddPolyline(pts, 5, col, stroke, ImDrawFlags_Closed);
       break;
     }
     case Icon::Artists:
@@ -192,10 +192,10 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
       else dl->AddCircle(g(9.5f, 8.2f), 3.6f * g.k(), col, 24, stroke);
       dl->PathArcTo(g(9.5f, 20.4f), 6.4f * g.k(), kPi, 2 * kPi, 20);
       if (fill) dl->PathFillConvex(col);
-      else dl->PathStroke(col, 0, stroke);
+      else dl->PathStroke(col, stroke, 0);
       dl->AddCircle(g(16.9f, 8.8f), 2.8f * g.k(), col, 20, stroke);
       dl->PathArcTo(g(16.9f, 19.8f), 5.0f * g.k(), kPi * 1.58f, 2 * kPi, 12);
-      dl->PathStroke(col, 0, stroke);
+      dl->PathStroke(col, stroke, 0);
       break;
     }
     case Icon::Search: {
@@ -214,29 +214,29 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
         const float r[] = {7.0f, 9.4f, 9.4f, 7.0f};
         for (int j = 0; j < 4; ++j) pts[k * 4 + j] = g(12 + std::cos(a + da[j]) * r[j], 12 + std::sin(a + da[j]) * r[j]);
       }
-      dl->AddPolyline(pts, 32, col, ImDrawFlags_Closed, stroke);
+      dl->AddPolyline(pts, 32, col, stroke, ImDrawFlags_Closed);
       dl->AddCircle(g(12, 12), 3.0f * g.k(), col, 16, stroke);
       break;
     }
     case Icon::LogOut: {
       const ImVec2 door[] = {g(10.5f, 4), g(5, 4), g(5, 20), g(10.5f, 20)};
-      dl->AddPolyline(door, 4, col, 0, stroke);
+      dl->AddPolyline(door, 4, col, stroke, 0);
       dl->AddLine(g(9.5f, 12), g(20, 12), col, stroke);
       const ImVec2 head[] = {g(16.2f, 8.2f), g(20, 12), g(16.2f, 15.8f)};
-      dl->AddPolyline(head, 3, col, 0, stroke);
+      dl->AddPolyline(head, 3, col, stroke, 0);
       break;
     }
     case Icon::History: {
       // A clock face drawn as a counter-clockwise arrow.
       const float start = kPi * 1.08f, r = 8.4f;
       dl->PathArcTo(g(12, 12), r * g.k(), start, start + kPi * 1.68f, 28);
-      dl->PathStroke(col, 0, stroke);
+      dl->PathStroke(col, stroke, 0);
       const ImVec2 tip = g(12 + std::cos(start) * r, 12 + std::sin(start) * r);
       const ImVec2 dir{std::sin(start), -std::cos(start)}, perp{-dir.y, dir.x};
       const float k = g.k();
       dl->AddTriangleFilled(tip + dir * (2.6f * k), tip - dir * (0.8f * k) + perp * (2.4f * k), tip - dir * (0.8f * k) - perp * (2.4f * k), col);
       const ImVec2 hands[] = {g(12, 7.6f), g(12, 12), g(15, 13.8f)};
-      dl->AddPolyline(hands, 3, col, 0, stroke);
+      dl->AddPolyline(hands, 3, col, stroke, 0);
       break;
     }
     case Icon::Disc:
@@ -269,19 +269,19 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
     case Icon::ChevronRight: {
       const bool left = icon == Icon::ChevronLeft;
       const ImVec2 pts[] = {g(left ? 15.0f : 9.0f, 5), g(left ? 8.0f : 16.0f, 12), g(left ? 15.0f : 9.0f, 19)};
-      dl->AddPolyline(pts, 3, col, 0, stroke * 1.15f);
+      dl->AddPolyline(pts, 3, col, stroke * 1.15f, 0);
       break;
     }
     case Icon::ChevronDown: {
       const ImVec2 pts[] = {g(5, 9), g(12, 16), g(19, 9)};
-      dl->AddPolyline(pts, 3, col, 0, stroke * 1.15f);
+      dl->AddPolyline(pts, 3, col, stroke * 1.15f, 0);
       break;
     }
     case Icon::Lyrics: {
       // A speech bubble holding a quotation mark.
       const ImVec2 bubble[] = {g(5, 4), g(19, 4), g(21, 6), g(21, 15), g(19, 17), g(11, 17), g(6.5f, 21),
                                g(6.5f, 17), g(5, 17), g(3, 15), g(3, 6)};
-      dl->AddPolyline(bubble, 11, col, ImDrawFlags_Closed, stroke);
+      dl->AddPolyline(bubble, 11, col, stroke, ImDrawFlags_Closed);
       for (float x : {9.5f, 14.5f}) {
         dl->AddCircleFilled(g(x, 9.5f), 1.6f * g.k(), col, 12);
         dl->AddLine(g(x + 1.5f, 9.6f), g(x - 0.6f, 13), col, stroke);
@@ -303,7 +303,7 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
         const float sx = k & 1 ? -1.0f : 1.0f, sy = k & 2 ? -1.0f : 1.0f;
         const auto at = [&](float x, float y) { return g(12 + sx * (x - 12), 12 + sy * (y - 12)); };
         const ImVec2 pts[] = {at(a, b), at(a, a), at(b, a)};
-        dl->AddPolyline(pts, 3, col, 0, stroke);
+        dl->AddPolyline(pts, 3, col, stroke, 0);
       }
       break;
     }
@@ -321,16 +321,16 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 col) {
     }
     case Icon::WinMaximize: {
       const ImVec2 a{std::floor(c.x - size / 2) + 0.5f, std::floor(c.y - size / 2) + 0.5f};
-      dl->AddRect(a, a + ImVec2(size, size), col, size * 0.12f, 0, 1.0f);
+      dl->AddRect(a, a + ImVec2(size, size), col, size * 0.12f, 1.0f, 0);
       break;
     }
     case Icon::WinRestore: {
       const float s = size * 0.8f, o = size * 0.2f;
       const ImVec2 a{std::floor(c.x - size / 2) + 0.5f, std::floor(c.y - size / 2 + o) + 0.5f};
-      dl->AddRect(a, a + ImVec2(s, s), col, s * 0.12f, 0, 1.0f);
+      dl->AddRect(a, a + ImVec2(s, s), col, s * 0.12f, 1.0f, 0);
       dl->PathLineTo(a + ImVec2(o, 0)); dl->PathLineTo(a + ImVec2(o, -o)); dl->PathLineTo(a + ImVec2(size, -o));
       dl->PathLineTo(a + ImVec2(size, s - o)); dl->PathLineTo(a + ImVec2(s, s - o));
-      dl->PathStroke(col, 0, 1.0f);
+      dl->PathStroke(col, 1.0f, 0);
       break;
     }
     case Icon::WinClose: {

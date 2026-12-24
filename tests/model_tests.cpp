@@ -57,9 +57,7 @@ static void TestQueueInteraction() {
   io.DisplaySize = {900, 700};
   io.DeltaTime = 1.0f / 60.0f;
   auto* font = io.Fonts->AddFontDefault();
-  unsigned char* pixels;
-  int width, height;
-  io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+  io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures; // glyphs are made as they are used
   ImGui::GetStyle().WindowPadding = {0, 0};
   som::Fonts fonts{font, font, font, font, font, font, font, font, font, font, font};
   som::g.queueOpen = true;
@@ -77,7 +75,7 @@ static void TestQueueInteraction() {
   };
   frame();
   frame();
-  const float firstY = 148 + 5 * font->FontSize;
+  const float firstY = 148 + 5 * font->LegacySize;
   io.AddMousePosEvent(100, firstY + 27);
   frame();
   io.AddMouseButtonEvent(0, true);
@@ -108,9 +106,7 @@ static void TestFullQueueInteraction() {
   io.DisplaySize = {900, 700};
   io.DeltaTime = 1.0f / 60.0f;
   auto* font = io.Fonts->AddFontDefault();
-  unsigned char* pixels;
-  int width, height;
-  io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+  io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures; // glyphs are made as they are used
   som::AppApplyStyle(1);
   som::Fonts fonts{font, font, font, font, font, font, font, font, font, font, font};
   som::g.fullQueueScroll = 0;
@@ -129,7 +125,7 @@ static void TestFullQueueInteraction() {
   };
   frame();
   frame();
-  const float firstY = 150 + 3 * font->FontSize; // the first upcoming row
+  const float firstY = 150 + 3 * font->LegacySize; // the first upcoming row
   io.AddMousePosEvent(100, firstY + 2 * 60 + 27);
   frame();
   io.AddMouseButtonEvent(0, true);
@@ -172,9 +168,7 @@ static void TestKaraokeScrolling() {
   io.DisplaySize = {600, 600};
   io.DeltaTime = 1.0f / 60;
   auto* font = io.Fonts->AddFontDefault();
-  unsigned char* pixels;
-  int width, height;
-  io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+  io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures; // glyphs are made as they are used
   som::AppApplyStyle(1);
   som::Fonts fonts{font, font, font, font, font, font, font, font, font, font, font};
   som::LyricsPage lyrics;
@@ -223,9 +217,7 @@ static void TestFullLyrics() {
   io.DisplaySize = {900, 700};
   io.DeltaTime = 1.0f / 60;
   auto* font = io.Fonts->AddFontDefault();
-  unsigned char* pixels;
-  int width, height;
-  io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+  io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures; // glyphs are made as they are used
   som::AppApplyStyle(1);
   som::LyricsPage lyrics;
   for (int i = 0; i < 30; ++i) lyrics.lines.push_back({i * 4.0, i % 7 == 3 ? "" : "A big full-screen lyric line that wraps"});

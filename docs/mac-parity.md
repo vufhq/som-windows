@@ -95,6 +95,26 @@ uses Media Foundation only to decode.
 **Tests that don't apply.** `HeaderStreamLoaderTests` checks how AVFoundation's requests become HTTP ranges,
 which has no counterpart here; what they protect (ranges, lengths and headers) is covered by the `audio` tests.
 
+## Look
+
+| Feature | Swift source | Here | Status | Checked by |
+| --- | --- | --- | --- | --- |
+| Colours, ink steps, corner sizes, spacing, the eight accents | `Design/Theme.swift`, `Appearance.swift`, `Platform.swift` | `src/look.h` | done | read side by side; `effects` tests |
+| Text | San Francisco and Inter | `src/type.*` | different: Inter throughout, at San Francisco's size, weight and line height, because San Francisco can't be shipped | `type` tests; sheets at 100%, 150% and 200% |
+| Every script: Japanese, Korean, Chinese, Cyrillic, Greek, Arabic, Hebrew, Devanagari, Thai, emoji | CoreText | `src/type.*` | done. DirectWrite lays the text out, so joined scripts are joined and right-to-left text runs that way; Windows' own fonts fill in for Inter | `type` tests; sheets |
+| Symbols | SF Symbols | `src/icons.cpp` | different: drawn to match, because SF Symbols can't be shipped | `type` tests; sheets |
+| "som" in rounded heavy letters | `Design/FluidBackground.swift` (`SomLogotype`) | `src/type.*` | different: Inter's heaviest letters with their corners rounded | sheets |
+| The smoke | `Fluid/*`, `Design/FluidBackground.swift` | `src/smoke.*`, `src/shaders/smoke.hlsl` | done | the Mac's `FluidTests`, as `smoke`; sheets |
+| Genre cards: thirty palettes, the moving dots | `Design/SeersuckerShader.swift`, `SeersuckerView.swift` | `src/seersucker.*`, `src/shaders/seersucker.hlsl` | done | `seersucker` tests; sheets |
+| The full player's blurred cover, blurred lyric lines, soft shadows | SwiftUI's `blur`, `shadow` | `src/backdrop.*`, `src/type.*` | done: worked out once and kept, not every frame | `type`, `effects` tests; sheets |
+| Glass | `Design/Platform.swift` (`somGlass`) | `src/gpu.*`, `src/shaders/glass.hlsl` | different: a blurred, tinted pane like the Mac's older material, not Liquid Glass's bending of light | `effects` tests; sheets |
+
+The sheets are pictures of everything above, drawn by `som_look_sheet <folder> [scale]` in the test build.
+
+**Why DirectWrite.** Dear ImGui places one glyph per character, which breaks Arabic, Hindi and Thai. DirectWrite
+comes with Windows and lays all of them out properly, so som draws each piece of text with it once and keeps the
+picture. Dear ImGui itself (now 1.93.1) still draws what is typed into text fields.
+
 ## Windows only
 
 | Feature | Here | Checked by |
