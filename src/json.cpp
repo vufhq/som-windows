@@ -1,11 +1,26 @@
 #include "json.h"
-#include <cctype>
+#include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
+#include <limits>
 
 namespace som::json {
+namespace {
+
+const Value kNull;
+const std::vector<Value> kNoItems;
+const std::vector<Value::Member> kNoMembers;
+
+bool Digit(char c) { return c >= '0' && c <= '9'; }
+
+// A double as a 64-bit integer, toward zero. `fallback` when it doesn't fit.
+int64_t Truncate(double d, int64_t fallback) {
+  if (!(d >= -9223372036854775808.0 && d < 9223372036854775808.0)) return fallback;
+  return (int64_t)d;
+}
+
+} // namespace
 
 namespace detail {
 
@@ -33,26 +48,48 @@ private:
   }
 
   bool ParseValue(Value& v, int depth) {
-    if (depth > 64 || i_ >= s_.size()) return false;
+    if (depth > 128 || i_ >= s_.size()) return false;
     const char c = s_[i_];
     if (c == '{') return ParseObject(v, depth);
     if (c == '[') return ParseArray(v, depth);
-    if (c == '"') { v.type_ = Value::Type::String; return ParseString(v.string_); }
-    if (Literal("true")) { v.type_ = Value::Type::Bool; v.bool_ = true; return true; }
-    if (Literal("false")) { v.type_ = Value::Type::Bool; v.bool_ = false; return true; }
-    if (Literal("null")) { v.type_ = Value::Type::Null; return true; }
+    if (c == '"') return ParseString(v.data_.emplace<std::string>());
+    if (Literal("true")) { v.data_ = true; return true; }
+    if (Literal("false")) { v.data_ = false; return true; }
+    if (Literal("null")) { v.data_ = std::monostate{}; return true; }
     return ParseNumber(v);
   }
 
   bool ParseNumber(Value& v) {
     const size_t start = i_;
-    while (i_ < s_.size() && (std::isdigit((unsigned char)s_[i_]) || std::strchr("+-.eE", s_[i_]))) ++i_;
-    if (i_ == start) return false;
-    const std::string text(s_.substr(start, i_ - start));
-    char* end = nullptr;
-    v.number_ = std::strtod(text.c_str(), &end);
-    if (end != text.c_str() + text.size()) return false;
-    v.type_ = Value::Type::Number;
+    if (At('-')) ++i_;
+    if (At('0')) ++i_;
+    else if (i_ < s_.size() && Digit(s_[i_])) while (i_ < s_.size() && Digit(s_[i_])) ++i_;
+    else return false;
+    bool whole = true;
+    if (At('.')) {
+      whole = false;
+      ++i_;
+      if (i_ >= s_.size() || !Digit(s_[i_])) return false;
+      while (i_ < s_.size() && Digit(s_[i_])) ++i_;
+    }
+    if (At('e') || At('E')) {
+      whole = false;
+      ++i_;
+      if (At('+') || At('-')) ++i_;
+      if (i_ >= s_.size() || !Digit(s_[i_])) return false;
+      while (i_ < s_.size() && Digit(s_[i_])) ++i_;
+    }
+    const char *first = s_.data() + start, *last = s_.data() + i_;
+    if (whole) {
+      int64_t n = 0;
+      const auto [end, error] = std::from_chars(first, last, n);
+      if (error == std::errc() && end == last) { v.data_ = n; return true; }
+    }
+    double d = 0;
+    const auto [end, error] = std::from_chars(first, last, d);
+    if (end != last) return false;
+    if (error == std::errc::result_out_of_range) return false;
+    v.data_ = d;
     return true;
   }
 
@@ -97,11 +134,18 @@ private:
         case 'u': {
           unsigned cp;
           if (!Hex4(cp)) return false;
-          if (cp >= 0xD800 && cp <= 0xDBFF && i_ + 6 <= s_.size() && s_[i_] == '\\' && s_[i_ + 1] == 'u') {
-            i_ += 2;
-            unsigned lo;
-            if (!Hex4(lo)) return false;
-            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+          if (cp >= 0xD800 && cp <= 0xDBFF) {
+            // Half of a surrogate pair means nothing on its own: U+FFFD stands in for it.
+            unsigned lo = 0;
+            const size_t mark = i_;
+            if (i_ + 6 <= s_.size() && s_[i_] == '\\' && s_[i_ + 1] == 'u') {
+              i_ += 2;
+              if (!Hex4(lo)) return false;
+            }
+            if (lo >= 0xDC00 && lo <= 0xDFFF) cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+            else { cp = 0xFFFD; i_ = mark; }
+          } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+            cp = 0xFFFD;
           }
           AppendUtf8(out, cp);
           break;
@@ -114,13 +158,12 @@ private:
 
   bool ParseArray(Value& v, int depth) {
     ++i_;
-    v.type_ = Value::Type::Array;
+    auto& items = v.data_.emplace<std::vector<Value>>();
     Ws();
     if (At(']')) { ++i_; return true; }
     for (;;) {
       Ws();
-      v.array_.emplace_back();
-      if (!ParseValue(v.array_.back(), depth + 1)) return false;
+      if (!ParseValue(items.emplace_back(), depth + 1)) return false;
       Ws();
       if (At(',')) { ++i_; continue; }
       if (At(']')) { ++i_; return true; }
@@ -130,7 +173,7 @@ private:
 
   bool ParseObject(Value& v, int depth) {
     ++i_;
-    v.type_ = Value::Type::Object;
+    auto& members = v.data_.emplace<std::vector<Value::Member>>();
     Ws();
     if (At('}')) { ++i_; return true; }
     for (;;) {
@@ -141,8 +184,7 @@ private:
       if (!At(':')) return false;
       ++i_;
       Ws();
-      v.object_.emplace_back(std::move(key), Value{});
-      if (!ParseValue(v.object_.back().second, depth + 1)) return false;
+      if (!ParseValue(members.emplace_back(std::move(key), Value{}).second, depth + 1)) return false;
       Ws();
       if (At(',')) { ++i_; continue; }
       if (At('}')) { ++i_; return true; }
@@ -153,10 +195,6 @@ private:
 
 } // namespace detail
 
-namespace {
-const Value kNull;
-}
-
 Value Value::Parse(std::string_view text, bool* ok) {
   Value v;
   detail::Parser parser(text);
@@ -165,52 +203,99 @@ Value Value::Parse(std::string_view text, bool* ok) {
   return good ? v : Value();
 }
 
+Value::Type Value::type() const {
+  switch (data_.index()) {
+    case 1: return Type::Bool;
+    case 2: case 3: return Type::Number;
+    case 4: return Type::String;
+    case 5: return Type::Array;
+    case 6: return Type::Object;
+    default: return Type::Null;
+  }
+}
+
 const Value& Value::operator[](std::string_view key) const {
-  if (type_ != Type::Object) return kNull;
-  for (const auto& [k, v] : object_)
+  for (const auto& [k, v] : Members())
     if (k == key) return v;
   return kNull;
 }
 
+bool Value::Has(std::string_view key) const {
+  return std::any_of(Members().begin(), Members().end(), [&](const Member& m) { return m.first == key; });
+}
+
+const std::vector<Value>& Value::Items() const {
+  const auto* items = std::get_if<std::vector<Value>>(&data_);
+  return items ? *items : kNoItems;
+}
+
+const std::vector<Value::Member>& Value::Members() const {
+  const auto* members = std::get_if<std::vector<Member>>(&data_);
+  return members ? *members : kNoMembers;
+}
+
+static std::string NumberText(double d) {
+  if (!std::isfinite(d)) return "null";
+  char buf[40];
+  const auto [end, error] = std::to_chars(buf, buf + sizeof buf, d);
+  return std::string(buf, end);
+}
+
 std::string Value::Str(std::string_view fallback) const {
-  switch (type_) {
-    case Type::String: return string_;
-    case Type::Number: {
-      char buf[32];
-      if (std::fabs(number_) < 1e15 && number_ == std::floor(number_)) snprintf(buf, sizeof buf, "%lld", (long long)number_);
-      else snprintf(buf, sizeof buf, "%g", number_);
-      return buf;
-    }
-    case Type::Bool: return bool_ ? "true" : "false";
-    default: return std::string(fallback);
-  }
+  if (const auto* s = std::get_if<std::string>(&data_)) return *s;
+  if (const auto* n = std::get_if<int64_t>(&data_)) return std::to_string(*n);
+  if (const auto* d = std::get_if<double>(&data_)) return NumberText(*d);
+  if (const auto* b = std::get_if<bool>(&data_)) return *b ? "true" : "false";
+  return std::string(fallback);
 }
 
 double Value::Num(double fallback) const {
-  switch (type_) {
-    case Type::Number: return number_;
-    case Type::Bool: return bool_ ? 1 : 0;
-    case Type::String: {
-      char* end = nullptr;
-      const double v = std::strtod(string_.c_str(), &end);
-      return end && end != string_.c_str() ? v : fallback;
-    }
-    default: return fallback;
+  if (const auto* n = std::get_if<int64_t>(&data_)) return (double)*n;
+  if (const auto* d = std::get_if<double>(&data_)) return *d;
+  if (const auto* b = std::get_if<bool>(&data_)) return *b ? 1 : 0;
+  if (const auto* s = std::get_if<std::string>(&data_)) {
+    double d = 0;
+    const auto [end, error] = std::from_chars(s->data(), s->data() + s->size(), d);
+    if (error == std::errc() && end != s->data()) return d;
   }
+  return fallback;
 }
 
 int64_t Value::Int(int64_t fallback) const {
-  if (type_ == Type::Null || type_ == Type::Array || type_ == Type::Object) return fallback;
-  return (int64_t)Num((double)fallback);
+  if (const auto* n = std::get_if<int64_t>(&data_)) return *n;
+  if (const auto* d = std::get_if<double>(&data_)) return Truncate(*d, fallback);
+  if (const auto* b = std::get_if<bool>(&data_)) return *b ? 1 : 0;
+  if (const auto* s = std::get_if<std::string>(&data_)) {
+    int64_t n = 0;
+    const auto [end, error] = std::from_chars(s->data(), s->data() + s->size(), n);
+    if (error == std::errc() && end == s->data() + s->size()) return n;
+    const double d = Num(std::numeric_limits<double>::quiet_NaN());
+    return std::isfinite(d) ? Truncate(d, fallback) : fallback;
+  }
+  return fallback;
 }
 
 bool Value::Bool(bool fallback) const {
-  switch (type_) {
-    case Type::Bool: return bool_;
-    case Type::Number: return number_ != 0;
-    case Type::String: return string_ == "true";
-    default: return fallback;
-  }
+  if (const auto* b = std::get_if<bool>(&data_)) return *b;
+  if (const auto* n = std::get_if<int64_t>(&data_)) return *n != 0;
+  if (const auto* d = std::get_if<double>(&data_)) return *d != 0;
+  if (const auto* s = std::get_if<std::string>(&data_)) return *s == "true";
+  return fallback;
+}
+
+Value& Value::Set(std::string_view key, Value v) {
+  if (!IsObject()) data_ = std::vector<Member>();
+  auto& members = std::get<std::vector<Member>>(data_);
+  for (auto& [k, existing] : members)
+    if (k == key) { existing = std::move(v); return *this; }
+  members.emplace_back(std::string(key), std::move(v));
+  return *this;
+}
+
+Value& Value::Push(Value v) {
+  if (!IsArray()) data_ = std::vector<Value>();
+  std::get<std::vector<Value>>(data_).push_back(std::move(v));
+  return *this;
 }
 
 std::string Quote(std::string_view s) {
@@ -228,6 +313,62 @@ std::string Quote(std::string_view s) {
     }
   }
   return out + "\"";
+}
+
+namespace {
+
+void Append(std::string& out, const Value& v, const Style& style, int depth) {
+  const auto newline = [&](int d) {
+    if (!style.pretty) return;
+    out += '\n';
+    out.append((size_t)d * 2, ' ');
+  };
+  switch (v.type()) {
+    case Value::Type::Null: out += "null"; break;
+    case Value::Type::Bool: out += v.Bool() ? "true" : "false"; break;
+    case Value::Type::Number: out += v.Str(); break;
+    case Value::Type::String: out += Quote(v.Str()); break;
+    case Value::Type::Array: {
+      out += '[';
+      bool first = true;
+      for (const Value& item : v.Items()) {
+        if (!first) out += ',';
+        first = false;
+        newline(depth + 1);
+        Append(out, item, style, depth + 1);
+      }
+      if (!first) newline(depth);
+      out += ']';
+      break;
+    }
+    case Value::Type::Object: {
+      std::vector<const Value::Member*> members;
+      for (const auto& m : v.Members()) members.push_back(&m);
+      if (style.sortedKeys)
+        std::stable_sort(members.begin(), members.end(), [](const auto* a, const auto* b) { return a->first < b->first; });
+      out += '{';
+      bool first = true;
+      for (const auto* m : members) {
+        if (!first) out += ',';
+        first = false;
+        newline(depth + 1);
+        out += Quote(m->first);
+        out += style.pretty ? ": " : ":";
+        Append(out, m->second, style, depth + 1);
+      }
+      if (!first) newline(depth);
+      out += '}';
+      break;
+    }
+  }
+}
+
+} // namespace
+
+std::string Write(const Value& v, Style style) {
+  std::string out;
+  Append(out, v, style, 0);
+  return out;
 }
 
 } // namespace som::json

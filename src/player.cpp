@@ -9,6 +9,7 @@
 #include <random>
 #include "imgui.h"
 #include "json.h"
+#include "legacy_net.h"
 #include "net.h"
 #include "webview.h"
 
@@ -353,7 +354,7 @@ void Player::RequestMatch(const Song& song) {
   const std::string url = net::ApiBase() + "/api/match?id=" + std::to_string(song.id) + "&title=" + net::UrlEncode(song.title) +
                           "&artist=" + net::UrlEncode(song.artist) + "&duration=" + std::to_string(song.durationMs / 1000);
   const int64_t id = song.id;
-  net::Get(url, [this, id](net::Response& r) { OnMatch(id, r.status, r.body); }, {}, true);
+  net::Get(url, [this, id](net::Response& r) { OnMatch(id, r.status, r.body); });
 }
 
 void Player::OnMatch(int64_t id, int status, const std::string& body) {

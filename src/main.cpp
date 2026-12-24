@@ -5,6 +5,7 @@
 #include <dwmapi.h>
 #include <d3d11.h>
 #include <shlobj.h>
+#include <algorithm>
 #include <chrono>
 #include <string>
 
@@ -14,6 +15,7 @@
 
 #include "app.h"
 #include "artwork.h"
+#include "async.h"
 #include "net.h"
 #include "theme.h"
 #include "util.h"
@@ -237,6 +239,13 @@ LRESULT WINAPI WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
   return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+// `ms`, or less when a timer is due before then.
+DWORD SleepMs(long long ms) {
+  const double timer = som::async::SecondsUntilNextTimer();
+  if (timer >= 0) ms = std::min(ms, (long long)(timer * 1000) + 1);
+  return (DWORD)std::clamp(ms, 0ll, (long long)INFINITE);
+}
+
 std::wstring WebViewDataDir() {
   PWSTR local = nullptr;
   std::wstring dir;
@@ -309,7 +318,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
   ImGui_ImplWin32_Init(hwnd);
   ImGui_ImplDX11_Init(g_device, g_context);
 
-  som::net::Init(hwnd, kNetWake);
+  som::async::SetWaker([hwnd] { PostMessageW(hwnd, kNetWake, 0, 0); });
+  som::net::Init();
   som::AppInit(hwnd, &g_host, g_device);
   BuildFonts();
   g_host.Create(hwnd, g_exeDir + L"\\web", WebViewDataDir(), [](const std::string& json) { som::AppOnPlayerMessage(json); });
@@ -333,14 +343,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
         if (msg.message == WM_QUIT) done = true;
       }
       if (done) break;
-      if (IsIconic(hwnd)) { MsgWaitForMultipleObjects(0, nullptr, FALSE, INFINITE, QS_ALLINPUT); continue; }
+      if (IsIconic(hwnd)) { som::async::RunReady(); MsgWaitForMultipleObjects(0, nullptr, FALSE, SleepMs(INFINITE), QS_ALLINPUT); continue; }
+      if (som::async::RunReady()) g_frameDue = true;
       const auto now = Clock::now();
       const long long waitMs = g_occluded ? 250
                              : g_frameDue || now - g_lastInput < std::chrono::milliseconds(250) ? 0
                              : som::AppIdleWaitMs();
       const long long elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastFrame).count();
       if (elapsed >= waitMs) break;
-      MsgWaitForMultipleObjects(0, nullptr, FALSE, (DWORD)(waitMs - elapsed), QS_ALLINPUT);
+      MsgWaitForMultipleObjects(0, nullptr, FALSE, SleepMs(waitMs - elapsed), QS_ALLINPUT);
     }
     if (done) break;
     lastFrame = Clock::now();
@@ -372,6 +383,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
 
   }
 
+  som::async::SetWaker({});
   som::net::Shutdown();
   som::artwork::Shutdown();
   ImGui_ImplDX11_Shutdown();

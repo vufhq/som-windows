@@ -28,6 +28,7 @@
 #include "draw.h"
 #include "json.h"
 #include "library.h"
+#include "legacy_net.h"
 #include "net.h"
 #include "player.h"
 #include "settings.h"
@@ -712,7 +713,6 @@ void SubmitLogin() {
   g.loginBusy = true;
   g.loginError.clear();
   const std::string body = "{\"email\":" + json::Quote(g.loginUser) + ",\"password\":" + json::Quote(g.loginPass) + "}";
-  const std::string headers = "apikey: " + anonKey;
   net::Post(net::SupabaseUrl() + "/auth/v1/token?grant_type=password", body, [](net::Response& r) {
     g.loginBusy = false;
     if (r.status == 200) {
@@ -735,7 +735,7 @@ void SubmitLogin() {
                  : r.status == 429 ? "Too many sign-in attempts. Wait a moment and try again."
                  : !message.empty() ? message
                  : "Sign-in is unavailable right now. Try again.";
-  }, true, headers);
+  }, anonKey);
 }
 
 void LoginScreen(ImDrawList* dl, const Fonts& f, ImVec2 min, ImVec2 max) {
@@ -2958,7 +2958,7 @@ void AppApplyStyle(float dpi) {
 void AppFrame(const Fonts& f, float dpi) {
   g.dpi = dpi;
   g.animating = false;
-  net::Pump();
+  async::RunReady();
   update::Tick();
   artwork::BeginFrame();
 

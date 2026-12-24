@@ -116,7 +116,7 @@ void Download() {
              if (r.status == 200 && !r.body.empty() && r.body.size() <= kMaxInstallerBytes && Sha256Hex(r.body) == expected)
                *verified = WriteAll(path, r.body);
              r.body.clear();
-           });
+           }, net::Client::Download);
 }
 
 } // namespace
@@ -197,7 +197,7 @@ void Check(bool manual) {
     if (CompareVersions(m.version, SOM_VERSION) <= 0) { Set(State::UpToDate); return; }
     g_manifest = std::move(m);
     Download();
-  }, {}, manual);
+  }, {}, net::Client::Download); // never from the cache: a new version should be seen the same day
 }
 
 State GetState() { return g_state; }

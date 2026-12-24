@@ -35,7 +35,7 @@ void Fetch(const std::string& url, std::function<void(const json::Value&, bool)>
     json::Value root;
     if (ok) root = json::Value::Parse(r.body, &ok);
     done(root, ok);
-  }, {}, true);
+  });
 }
 
 std::string Lower(std::string s) {
@@ -176,7 +176,7 @@ void SearchLyrics(const std::shared_ptr<LyricsSearch>& search) {
     const json::Value results = r.status == 200 ? json::Value::Parse(r.body) : json::Value();
     if (const int hit = PickLyrics(results, search->seconds); hit >= 0) ShowLyrics(search->songId, results.Items()[hit]);
     else SearchLyrics(search);
-  }, {}, true);
+  });
 }
 
 } // namespace
@@ -431,7 +431,7 @@ const LyricsPage& GetLyrics(const Song& song) {
       search->failed = r.status != 200 && r.status != 404;
       SearchLyrics(search);
     }
-  }, {}, true);
+  });
   return page;
 }
 

@@ -1,3 +1,4 @@
+#define SOM_LEGACY_TEST_HOSTS
 #define IMGUI_DEFINE_MATH_OPERATORS // before the first imgui.h, for ui.cpp below
 #include <windows.h>
 #include <shlobj.h>
@@ -39,23 +40,16 @@ bool Animating() { return false; }
 }
 // Queue tests do not contact the catalog/match services or create an embedded browser.
 namespace som::net {
-struct Request { std::string url; Callback done, onWorker; };
-std::vector<Request> lyricsRequests, matchRequests, updateRequests;
-void Get(std::string url, Callback done, Callback onWorker, bool) {
+struct Captured { std::string url; Callback done, onWorker; };
+std::vector<Captured> lyricsRequests, matchRequests, updateRequests;
+Id Send(Client, Request request, Callback done, Callback onWorker) {
+  std::string url = request.url;
   if (url.rfind("https://lrclib.net/", 0) == 0) lyricsRequests.push_back({url, std::move(done), {}});
   else if (url.rfind("https://som.test/api/match", 0) == 0) matchRequests.push_back({url, std::move(done), {}});
   else if (url.rfind("https://updates.som.test/", 0) == 0) updateRequests.push_back({url, std::move(done), std::move(onWorker)});
+  return 1;
 }
-void Post(std::string, std::string, Callback done, bool, std::string) {
-  // Login is not exercised here; answer any attempt with the API's invalid-credentials reply.
-  Response r; r.status = 401; r.body = "{\"error\":\"Invalid email or password.\"}";
-  if (done) done(r);
-}
-void Pump() {}
 std::string UrlEncode(std::string_view value) { return std::string(value); }
-std::string ApiBase() { return "https://som.test"; }
-std::string SupabaseUrl() { return "https://auth.som.test"; }
-std::string SupabaseAnonKey() { return "test-key"; }
 }
 static std::vector<std::string> playerCommands;
 void som::PlayerHost::Send(const std::string& json) { playerCommands.push_back(json); }
