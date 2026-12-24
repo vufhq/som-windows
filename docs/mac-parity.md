@@ -52,6 +52,28 @@ at commit `1acd3a1` (branch `fix/mac-full-player`).
 | Daily picks | `Services/ServerIndex.swift` | `src/random.h` | done: the same picks as the Mac for the same day and songs | `server_index` tests |
 | Covers from the server | `Services/ServerArtwork.swift` | `src/artwork.*`, `src/picture.*` | done: in memory only | `music_server`, `picture` tests |
 
+## Playback
+
+| Feature | Swift source | Here | Status | Checked by |
+| --- | --- | --- | --- | --- |
+| The queue: shuffle, repeat, Up Next, moving and removing entries | `Player/Player.swift` | `src/player.*` | done | `player` tests |
+| Finding each song on the server, skipping what it doesn't have, looking the next one up early | `Player/Player.swift` | `src/player.*` | done | `player` tests |
+| Carrying on at the other address, from the same moment, when one stops answering | `Player/Player.swift` | `src/player.*` | done | `player` tests with a pretend host |
+| Playing a stream: the command and event protocol, the 6 s start and 10 s stall timeouts, starting partway in, one retry as a 320 kbps MP3, `library_failed` and `library_unreachable` | `Player/AudioHost.swift` | `src/audio_host.*` | done | `audio_host` tests: a real HTTP server on this PC, Windows' decoders and pretend speakers; and by playing in the app from `som_fake_server` |
+| Reading a stream with the access token in headers | `Player/HeaderStreamLoader.swift` | `src/song_stream.*` | different: one path for every server, where the Mac uses it only when a token is needed | `audio` tests |
+| Decoding and skipping | AVFoundation | `src/audio_track.*` | different: see below | `audio` tests, exact to a few hundredths of a second |
+| Sound output, moving when the default device changes | AVFoundation | `src/audio_player.*`, `src/speakers.cpp` | done | measured the app's own sound session while playing, paused and after a skip; changing the device was only tried with pretend speakers |
+| No speakers, or a Windows N edition without media features | not needed | `src/audio_host.*`, `src/player.*` | Windows only: a message says what to do | `audio_host`, `player` tests with pretend speakers; no N edition was tried |
+
+**Why not `IMFMediaEngineEx`.** It was the suggested design. Media Foundation's own FLAC and MP3 readers,
+which it uses, skip by estimating from the file's size: in a 60 second test file one landed six seconds
+from where it claimed to be. It also has no separate state for a stream that has gone quiet, which som needs
+to tell a server that has gone from a song that is playing. So som finds the place in the file itself, and
+uses Media Foundation only to decode.
+
+**Tests that don't apply.** `HeaderStreamLoaderTests` checks how AVFoundation's requests become HTTP ranges,
+which has no counterpart here; what they protect (ranges, lengths and headers) is covered by the `audio` tests.
+
 ## Windows only
 
 | Feature | Here | Checked by |

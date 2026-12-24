@@ -47,15 +47,13 @@ try {
     if (Test-Path -LiteralPath "$legacy\$file") { throw "Old packaged file survived upgrade: $file" }
   }
   if (-not (Test-Path -LiteralPath "$legacy\legacy-only.txt")) { throw 'Upgrade deleted an unrelated user file' }
-  foreach ($file in @('som.exe', 'uninstall.exe', 'web\player.js', 'fonts\Inter-Regular.ttf')) {
+  foreach ($file in @('som.exe', 'uninstall.exe', 'fonts\Inter-Regular.ttf')) {
     if (-not (Test-Path -LiteralPath "$current\$file")) { throw "New package is missing: $file" }
   }
   if ((Get-FileHash "$current\som.exe").Hash -ne (Get-FileHash "$root\build\Release\som.exe").Hash) {
     throw 'Installer did not package the latest executable'
   }
-  if ((Get-FileHash "$current\web\player.js").Hash -ne (Get-FileHash "$root\web\player.js").Hash) {
-    throw 'Installer did not package the latest player script'
-  }
+  if (Test-Path -LiteralPath "$current\web") { throw 'The retired player page was installed' }
 
   # A second run exercises replacing the new 64-bit registration in the same destination.
   Run-Setup "$temp\som-setup-0.3.0.exe" $current

@@ -18,12 +18,11 @@ windows), and the transport bar along the bottom.
   [iTunes Search API](https://performance-partners.apple.com/search-api) and the Apple Music RSS
   charts (no key needed): real titles, artists, albums, artwork, track and disc numbers, lengths,
   release dates, genres, explicit flags and copyright lines, for the storefront of your Windows region.
-- **Playback through the official YouTube player.** Each song is matched to its official YouTube
-  upload by som's API (`GET https://som.vufh.dev/api/match`, in the site repo), which runs jume's
-  ranked `@vufh/youtube-music` search with the YouTube key kept on the server. The app then plays that
-   video with jume's `@vufh/youtube-player` in a non-visible embedded WebView2. Like the live demo,
-   the visible player uses album artwork, track details, a waveform, and custom transport controls.
-   No audio is extracted or downloaded.
+- **Playback from your own music server.** Songs stream from the listener's own
+  [Navidrome](https://www.navidrome.org) (or other OpenSubsonic) server, which som matches to the
+  catalog by title, artist and length. Whatever the server doesn't have is left out. som decodes the
+  sound with Windows' own Media Foundation; what Windows can't decode (Opus, Vorbis) the server is
+  asked to send as a 320 kbps MP3. No song is saved to disk.
 - **Your music.** Liked songs and recently played are kept with full metadata in
   `%APPDATA%\som\library.json`; volume and the other settings in `settings.ini`. "Remove from
   Recently Played" in a song's or album's menu forgets one, and **Clear** on the Recently played page
@@ -61,10 +60,10 @@ windows), and the transport bar along the bottom.
 
 ```text
 ImGui UI (C++)
-  ├─ catalog.cpp ── WinHTTP ──▶ itunes.apple.com, rss.applemarketingtools.com   (metadata, artwork)
-  ├─ player.cpp  ── WinHTTP ──▶ som.vufh.dev/api/match ──▶ YouTube Data API      (which video)
+  ├─ catalog.cpp ── WinHTTP ──▶ itunes.apple.com, rss.marketingtools.apple.com   (metadata, artwork)
+  ├─ music_server.cpp ─ WinHTTP ─▶ your music server                           (what it has)
   ├─ catalog.cpp ── WinHTTP ──▶ lrclib.net                                      (lyrics)
-  └─ player.cpp  ── web messages ──▶ web/player.js ──▶ YouTube IFrame player      (playback)
+  └─ audio_host.cpp ── WinHTTP ──▶ your music server ──▶ Media Foundation ──▶ WASAPI   (sound)
 ```
 
 - `src/main.cpp`: borderless Win32 window (snap, shadow and resize kept), DirectX 11, the render loop.
@@ -79,15 +78,16 @@ ImGui UI (C++)
   install at exit.
 - `src/catalog.cpp`: iTunes search, lookups and charts, and LRCLIB lyrics. `src/artwork.cpp`: artwork downloaded,
   decoded with WIC and kept as GPU textures. `src/net.cpp`: WinHTTP on a small worker pool.
-- `src/player.cpp`: the queue (shuffle, repeat, play next), matching (with fallback to the next-best
-  upload when YouTube refuses to embed one) and the page protocol. `src/library.cpp`: liked and recent.
-- `src/webview.cpp`: WebView2 host. The page is served from a virtual `https://som-player.example`
-  origin mapped to `web/`, so the YouTube embed gets a proper origin and referrer.
+- `src/player.cpp`: the queue (shuffle, repeat, play next) and playback; `src/audio_host.cpp`: the host
+  it drives with JSON commands. Below that, `src/song_stream.cpp` reads a song over HTTP ranges,
+  `src/audio_track.cpp` finds its place and decodes it, `src/audio_player.cpp` keeps it going and
+  `src/speakers.cpp` is Windows' sound output. `src/library.cpp`: liked and recent.
+- `src/music_server.cpp` and `src/server_index.cpp`: the listener's server, its home and away
+  addresses, and the list of songs it has. `src/app_model.cpp` wires everything together.
 
-Set `SOM_API_BASE` to point the app at another deployment of the site (a preview, or `vercel dev`),
-and `SOM_UPDATE_URL` at another update manifest (plain `http` is accepted only for `localhost`).
-Builds that weren't installed by the installer only look for updates when `SOM_UPDATE_URL` is set.
-The page and match results are logged to `%LOCALAPPDATA%\som\player.log`.
+Set `SOM_UPDATE_URL` to point the app at another update manifest (plain `http` is accepted only for
+`localhost`). Builds that weren't installed by the installer only look for updates when it is set.
+`SOM_PROFILE_DIR` keeps everything som saves in a folder of your choosing, for trying things out.
 
 Shortcuts (media keys work too):
 
@@ -129,11 +129,10 @@ To ship an update, raise the version in `CMakeLists.txt`, run `./build.ps1`, the
 the installer lives; `-ReleaseNotes` fills its `notes`. Installed copies pick the update up on their
 next check.
 
-The installer is per-user (no admin prompt), adds a Start menu entry and an uninstaller, and checks for
-the WebView2 Runtime (it ships with Windows 11). It is unsigned, so SmartScreen warns on first run.
+The installer is per-user (no admin prompt) and adds a Start menu entry and an uninstaller. It is unsigned, so SmartScreen warns on first run.
 Upgrades close som and uninstall previous per-user versions (including a previous custom install
 directory) before installing the new build. Your library and settings are preserved. The build always
-refreshes the bundled player page and fonts, even if the native executable did not need recompiling.
+refreshes the bundled fonts, even if the native executable did not need recompiling.
 
 `tools/make-icon.ps1` regenerates `resources/som.ico` from the mark.
 
@@ -157,9 +156,7 @@ reinstall, payload hashes, and uninstall using isolated temporary folders and te
 | Component | Version | License | Where |
 | --- | --- | --- | --- |
 | Dear ImGui | 1.91.8 | MIT | `third_party/imgui` |
-| Microsoft.Web.WebView2 SDK | 1.0.4191.47 | BSD-3-Clause (see `third_party/webview2/LICENSE.txt`) | `third_party/webview2` |
 | Inter | 4.1 | SIL Open Font License 1.1 | `third_party/inter` |
-| @vufh/youtube-player | 0.1.0 | MIT | `web/youtube-player.js`, vendored from the jume project (`packages/player/dist`) |
 
 Catalog data and artwork are Apple's, shown through the iTunes Search API; songs belong to their
 rights holders.

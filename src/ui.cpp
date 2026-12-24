@@ -23,6 +23,7 @@
 
 #include "imgui.h"
 
+#include "app_model.h"
 #include "artwork.h"
 #include "catalog.h"
 #include "draw.h"
@@ -30,8 +31,6 @@
 #include "legacy_ui.h"
 #include "legacy_net.h"
 #include "net.h"
-#include "player.h"
-#include "settings.h"
 #include "theme.h"
 #include "update.h"
 #include "util.h"
@@ -67,8 +66,7 @@ struct Frame {
 
 struct State {
   HWND hwnd = nullptr;
-  Player player;
-  Settings settings;
+  std::unique_ptr<AppModel> app;
   Chrome chrome;
   Route route;
   std::vector<Route> back, forward;
@@ -82,7 +80,6 @@ struct State {
   int64_t lyricsSongId = 0;
   bool lyricsFollow = true;
   double lyricsLastTime = 0;
-  int64_t playAlbumWhenLoaded = 0;
   bool openMenu = false, openAlbumMenu = false, openAccount = false, openSettings = false, openClearRecent = false;
   ImVec2 accountAnchor;
   Song menuSong;
@@ -213,23 +210,17 @@ std::string Count(size_t n, const char* one, const char* many) {
 // --- Actions -----------------------------------------------------------------------------------
 
 bool IsCurrent(int64_t id) {
-  const Song* s = g.player.Current();
+  const Song* s = g.app->player.Current();
   return s && s->id == id;
 }
-bool Playing() { return g.player.ShowPlaying(); }
+bool Playing() { return g.app->player.ShowPlaying(); }
 
 void PlayFrom(const std::vector<Song>& songs, int i) {
-  if (IsCurrent(songs[i].id) && g.player.Loaded()) g.player.Toggle();
-  else g.player.PlayList(songs, i);
+  if (IsCurrent(songs[i].id) && g.app->player.Loaded()) g.app->player.Toggle();
+  else g.app->player.Play(songs, i);
 }
 
-// Pauses or resumes the album when it is the one in the player, otherwise plays it from the top.
-void PlayAlbum(int64_t id) {
-  if (const Song* s = g.player.Current(); s && s->albumId == id && (g.player.Loaded() || Playing())) { g.player.Toggle(); return; }
-  const AlbumPage& page = catalog::GetAlbum(id);
-  if (page.state == Load::Ready && !page.songs.empty()) g.player.PlayList(page.songs, 0);
-  else g.playAlbumWhenLoaded = id;
-}
+void PlayAlbum(int64_t id) { g.app->PlayAlbum(id); }
 
 void Go(Route r) {
   if (r == g.route) return;
@@ -313,7 +304,7 @@ void SetFullscreen(bool on) {
 }
 
 void OpenFull(bool fullscreen) {
-  if (!g.player.Current()) return;
+  if (!g.app->player.Current()) return;
   if (!g.fullOpen) {
     g.fullOpen = true;
     g.fullSongId = 0; // land on the current line without scrolling to it
@@ -330,7 +321,7 @@ void CloseFull() {
 
 // Back to the sign-in gate. Playback stops; the email stays to prefill the form.
 void LogOut() {
-  if (g.player.ShowPlaying()) g.player.Pause();
+  if (g.app->player.ShowPlaying()) g.app->player.Pause();
   CloseFull();
   g.queueOpen = g.lyricsOpen = false;
   g.route = {};
@@ -343,8 +334,8 @@ void LogOut() {
 }
 
 const char* QueueMode() {
-  return g.player.Repeat() == "one" ? "Repeating this song" : g.player.Shuffle() ? "Shuffled"
-       : g.player.Repeat() == "all" ? "Repeating the queue" : "Playing in order";
+  return g.app->player.Repeat() == Player::RepeatMode::One ? "Repeating this song" : g.app->player.Shuffle() ? "Shuffled"
+       : g.app->player.Repeat() == Player::RepeatMode::All ? "Repeating the queue" : "Playing in order";
 }
 
 // --- Controls ----------------------------------------------------------------------------------
@@ -434,12 +425,12 @@ bool Slider(ImDrawList* dl, const char* id, ImVec2 a, float width, float& value,
 
 // The current song's progress; seeks when released.
 float ProgressSlider(ImDrawList* dl, const char* id, ImVec2 a, float width, float thickness, bool knob) {
-  const double duration = std::max(1.0, g.player.Duration());
-  float fraction = g.seeking ? g.seekFraction : (float)std::clamp(g.player.DisplayTime() / duration, 0.0, 1.0);
+  const double duration = std::max(1.0, g.app->player.Duration());
+  float fraction = g.seeking ? g.seekFraction : (float)std::clamp(g.app->player.DisplayTime() / duration, 0.0, 1.0);
   bool released = false;
-  g.seeking = Slider(dl, id, a, width, fraction, released, thickness, knob) && g.player.Loaded();
+  g.seeking = Slider(dl, id, a, width, fraction, released, thickness, knob) && g.app->player.Loaded();
   if (g.seeking) g.seekFraction = fraction;
-  if (released && g.player.Loaded()) g.player.Seek(fraction * duration);
+  if (released && g.app->player.Loaded()) g.app->player.Seek(fraction * duration);
   return fraction;
 }
 
@@ -466,8 +457,8 @@ bool PlayDisc(ImDrawList* dl, const char* id, ImVec2 c, float diameter, bool pla
   const float r = diameter / 2 * (!enabled ? 1.0f : h.held ? 0.94f : 1.0f + 0.04f * h.hover);
   dl->AddCircleFilled(c, r, enabled ? Accent() : Ink(0.25f), 48);
   draw::DrawIcon(dl, playing ? Icon::Pause : Icon::Play, c + ImVec2(playing ? 0 : diameter * 0.03f, 0), diameter * 0.42f * r / (diameter / 2), enabled ? OnAccent() : theme::kOnInk);
-  if (enabled && g.player.Matching()) {
-    // Looking up the song's YouTube upload.
+  if (enabled && g.app->player.Matching()) {
+    // Finding the song on the music server.
     const float t = Time() * 5.0f;
     dl->PathArcTo(c, r + S(5), t, t + 1.9f, 32);
     dl->PathStroke(Ink(0.7f), 0, S(2));
@@ -544,7 +535,7 @@ float WindowControls(ImDrawList* dl, float W, float h) {
 RECT ToRect(ImVec2 a, ImVec2 b) { return {(LONG)a.x, (LONG)a.y, (LONG)std::ceil(b.x), (LONG)std::ceil(b.y)}; }
 
 char AccountInitial() {
-  for (const char c : g.settings.email)
+  for (const char c : g.app->settings.email)
     if (isalnum((unsigned char)c)) return (char)toupper((unsigned char)c);
   return 0;
 }
@@ -569,7 +560,7 @@ void TopBar(ImDrawList* dl, const Fonts& f, const Frame& fr) {
     draw::Logo(dl, ac, S(16), Ink(1));
   }
   if (account.pressed) { g.openAccount = true; g.accountAnchor = {ac.x + r, ac.y + r + S(8)}; }
-  if (account.hovered && !g.settings.email.empty()) ImGui::SetTooltip("%s", g.settings.email.c_str());
+  if (account.hovered && !g.app->settings.email.empty()) ImGui::SetTooltip("%s", g.app->settings.email.c_str());
   g.chrome.holes[1] = ToRect(ac - ImVec2(r, r), ac + ImVec2(r, r));
 
   // Search
@@ -717,8 +708,8 @@ void SubmitLogin() {
     g.loginBusy = false;
     if (r.status == 200) {
       g.loggedIn = true;
-      g.settings.email = g.loginUser;
-      SaveSettings(g.settings);
+      g.app->settings.email = g.loginUser;
+      SaveSettings(g.app->settings);
       memset(g.loginPass, 0, sizeof g.loginPass);
       return;
     }
@@ -1003,7 +994,7 @@ void SongTable(ImDrawList* dl, const Fonts& f, Layout& l, const char* id, const 
       g.selected = s.id;
       if (ImGui::GetMousePos().x < l.x + S(40)) PlayFrom(songs, (int)i);
     }
-    if (row.doubleClicked) g.player.PlayList(songs, (int)i);
+    if (row.doubleClicked) g.app->player.Play(songs, (int)i);
     if (row.rightClicked) OpenSongMenu(s);
     ImGui::PopID();
     l.y += rowH + S(2);
@@ -1194,7 +1185,7 @@ void AlbumGrid(ImDrawList* dl, const Fonts& f, Layout& l, const char* id, const 
     Art(dl, a.artwork, a.id, cp, tile, S(tk::radius::kMd));
     const ImVec2 badgeC = cp + ImVec2(tile - S(28), tile - S(28));
     const Hit badge = HitArea("##play", badgeC - ImVec2(S(20), S(20)), {S(40), S(40)});
-    const bool current = Playing() && g.player.Current() && g.player.Current()->albumId == a.id;
+    const bool current = Playing() && g.app->player.Current() && g.app->player.Current()->albumId == a.id;
     PlayBadge(dl, badgeC, std::max(current ? 1.0f : 0.0f, std::max(card.hover, badge.hover)), current);
     const std::string title = AlbumTitle(a.title);
     draw::TextEllipsis(dl, f.label, Fs(f.label), {p.x, p.y + tile + S(12)}, Ink(1), title.c_str(), tile);
@@ -1332,13 +1323,13 @@ void HomeView(ImDrawList* dl, const Fonts& f, Layout& l) {
   const std::vector<Song> forYou = ForYou(8, loading);
   const Charts& top = catalog::GetTop();
   if (loading || !forYou.empty()) {
-    if (SectionTitle(dl, f, l, "For you", loading ? nullptr : "Play all")) g.player.PlayList(forYou, 0);
+    if (SectionTitle(dl, f, l, "For you", loading ? nullptr : "Play all")) g.app->player.Play(forYou, 0);
     if (loading) Skeleton(dl, l, 4);
     else TrackGrid(dl, f, l, "foryou", forYou, 8);
   } else {
     // No listening history yet: the charts stand in.
     if (SectionTitle(dl, f, l, "Top songs", top.songsState == Load::Ready && !top.songs.empty() ? "Play all" : nullptr))
-      g.player.PlayList(top.songs, 0);
+      g.app->player.Play(top.songs, 0);
     if (top.songsState == Load::Failed) {
       if (ErrorBlock(dl, f, l, "The charts didn't load.")) catalog::RetryTop();
     } else if (top.songsState != Load::Ready) {
@@ -1379,7 +1370,7 @@ void DiscoverView(ImDrawList* dl, const Fonts& f, Layout& l) {
   const Charts& top = catalog::GetTop();
   const std::string where = "Most played in " + catalog::CountryName() + " on Apple Music";
   if (SectionTitle(dl, f, l, "Top songs", top.songsState == Load::Ready && !top.songs.empty() ? "Play all" : nullptr, false, where.c_str()))
-    g.player.PlayList(top.songs, 0);
+    g.app->player.Play(top.songs, 0);
   if (top.songsState == Load::Failed) {
     if (ErrorBlock(dl, f, l, "The charts didn't load.")) catalog::RetryTop();
   } else if (top.songsState != Load::Ready) {
@@ -1504,15 +1495,15 @@ void AlbumView(ImDrawList* dl, const Fonts& f, Layout& l, int64_t id) {
   dl->AddText(f.meta, Fs(f.meta), {tx, y}, Ink(ink::kSecondary), meta.c_str());
   if (a.explicit_) ExplicitBadge(dl, f, {tx + draw::TextWidth(f.meta, Fs(f.meta), meta.c_str()) + S(8), y + S(1)}, S(13));
   y += Fs(f.meta) + S(24);
-  const bool current = Playing() && g.player.Current() && g.player.Current()->albumId == a.id;
+  const bool current = Playing() && g.app->player.Current() && g.app->player.Current()->albumId == a.id;
   const char* playLabel = current ? "Pause" : "Play";
   if (Pill(dl, "##albumplay", f.label, {tx, y}, playLabel, PillKind::Primary, true, current ? Icon::Pause : Icon::Play)) {
-    if (current) g.player.Toggle();
-    else if (!songs.empty()) g.player.PlayList(songs, 0);
+    if (current) g.app->player.Toggle();
+    else if (!songs.empty()) g.app->player.Play(songs, 0);
   }
   const float sx = tx + PillWidth(f.label, playLabel, true) + S(10);
   if (Pill(dl, "##albumshuffle", f.label, {sx, y}, "Shuffle", PillKind::Outline, true, Icon::Shuffle) && !songs.empty())
-    g.player.PlayList(songs, rand() % (int)songs.size(), true);
+    g.app->player.Play(songs, rand() % (int)songs.size(), true);
   if (!a.viewUrl.empty()) {
     const float lx = sx + PillWidth(f.label, "Shuffle", true) + S(18);
     if (lx + S(120) < l.x + l.w && LinkText(dl, "##albumlink", f.meta, Fs(f.meta), {lx, y + (PillHeight() - Fs(f.meta)) / 2}, "Apple Music \xE2\x86\x97", S(120), ink::kSecondary))
@@ -1578,7 +1569,7 @@ void ArtistView(ImDrawList* dl, const Fonts& f, Layout& l, int64_t id) {
   y += Fs(f.hero) + S(6);
   if (!p.artist.genre.empty()) dl->AddText(f.meta, Fs(f.meta), {tx, y}, Ink(ink::kSecondary), p.artist.genre.c_str());
   y += Fs(f.meta) + S(16);
-  if (!p.songs.empty() && Pill(dl, "##artistplay", f.label, {tx, y}, "Play", PillKind::Primary, true, Icon::Play)) g.player.PlayList(p.songs, 0);
+  if (!p.songs.empty() && Pill(dl, "##artistplay", f.label, {tx, y}, "Play", PillKind::Primary, true, Icon::Play)) g.app->player.Play(p.songs, 0);
   if (!p.viewUrl.empty()) {
     const float lx = tx + (p.songs.empty() ? 0 : PillWidth(f.label, "Play", true) + S(18));
     if (LinkText(dl, "##artistlink", f.meta, Fs(f.meta), {lx, y + (PillHeight() - Fs(f.meta)) / 2}, "Apple Music \xE2\x86\x97", S(120), ink::kSecondary))
@@ -1651,10 +1642,10 @@ void CollectionView(ImDrawList* dl, const Fonts& f, Layout& l, const char* title
     EmptyState(dl, f, l, emptyIcon, emptyTitle, emptyBody);
     return;
   }
-  if (Pill(dl, "##collectionplay", f.label, {l.x, l.y}, "Play", PillKind::Primary, true, Icon::Play)) g.player.PlayList(songs, 0);
+  if (Pill(dl, "##collectionplay", f.label, {l.x, l.y}, "Play", PillKind::Primary, true, Icon::Play)) g.app->player.Play(songs, 0);
   const float shuffleX = l.x + PillWidth(f.label, "Play", true) + S(10);
   if (Pill(dl, "##collectionshuffle", f.label, {shuffleX, l.y}, "Shuffle", PillKind::Outline, true, Icon::Shuffle))
-    g.player.PlayList(songs, rand() % (int)songs.size(), true);
+    g.app->player.Play(songs, rand() % (int)songs.size(), true);
   if (clearable && Pill(dl, "##collectionclear", f.label, {shuffleX + PillWidth(f.label, "Shuffle", true) + S(10), l.y}, "Clear", PillKind::Outline))
     g.openClearRecent = true;
   l.y += PillHeight() + S(28);
@@ -1719,7 +1710,7 @@ void NowPanel(ImDrawList* dl, const Fonts& f, ImVec2 a, ImVec2 b) {
   const float pad = S(24);
   const float x = a.x + pad, w = b.x - a.x - 2 * pad;
   float y = a.y + pad;
-  const Song* current = g.player.Current();
+  const Song* current = g.app->player.Current();
   const Song s = current ? *current : Song{};
   const bool has = current != nullptr;
 
@@ -1758,7 +1749,7 @@ void NowPanel(ImDrawList* dl, const Fonts& f, ImVec2 a, ImVec2 b) {
   // Progress and time.
   const float fraction = ProgressSlider(dl, "##panelprogress", {x, y}, w, S(3), has);
   y += S(12);
-  const double duration = std::max(1.0, g.player.Duration());
+  const double duration = std::max(1.0, g.app->player.Duration());
   const std::string elapsed = has ? Clock(fraction * duration) : "0:00", total = has ? Clock(duration) : "0:00";
   dl->AddText(f.micro, Fs(f.micro), {x, y}, Ink(ink::kSecondary), elapsed.c_str());
   dl->AddText(f.micro, Fs(f.micro), {x + w - draw::TextWidth(f.micro, Fs(f.micro), total.c_str()), y}, Ink(ink::kSecondary), total.c_str());
@@ -1766,12 +1757,12 @@ void NowPanel(ImDrawList* dl, const Fonts& f, ImVec2 a, ImVec2 b) {
 
   // Shuffle, previous, play, next, repeat across the full width.
   const float cy = y + S(22);
-  if (IconButton(dl, "##panelshuffle", Icon::Shuffle, {x + S(10), cy}, S(36), S(19), ink::kSecondary, g.player.Shuffle(), has)) g.player.ToggleShuffle();
-  if (IconButton(dl, "##panelprev", Icon::Previous, {x + w * 0.27f, cy}, S(38), S(21), 1.0f, false, has)) g.player.Previous();
-  if (PlayDisc(dl, "##panelplay", {x + w / 2, cy}, S(tk::size::kControl) + S(4), Playing(), has)) g.player.Toggle();
-  if (IconButton(dl, "##panelnext", Icon::Next, {x + w * 0.73f, cy}, S(38), S(21), 1.0f, false, has)) g.player.Next();
-  if (IconButton(dl, "##panelrepeat", g.player.Repeat() == "one" ? Icon::RepeatOne : Icon::Repeat, {x + w - S(10), cy}, S(36), S(19), ink::kSecondary, g.player.Repeat() != "off", has))
-    g.player.CycleRepeat();
+  if (IconButton(dl, "##panelshuffle", Icon::Shuffle, {x + S(10), cy}, S(36), S(19), ink::kSecondary, g.app->player.Shuffle(), has)) g.app->player.ToggleShuffle();
+  if (IconButton(dl, "##panelprev", Icon::Previous, {x + w * 0.27f, cy}, S(38), S(21), 1.0f, false, has)) g.app->player.Previous();
+  if (PlayDisc(dl, "##panelplay", {x + w / 2, cy}, S(tk::size::kControl) + S(4), Playing(), has)) g.app->player.Toggle();
+  if (IconButton(dl, "##panelnext", Icon::Next, {x + w * 0.73f, cy}, S(38), S(21), 1.0f, false, has)) g.app->player.Next();
+  if (IconButton(dl, "##panelrepeat", g.app->player.Repeat() == Player::RepeatMode::One ? Icon::RepeatOne : Icon::Repeat, {x + w - S(10), cy}, S(36), S(19), ink::kSecondary, g.app->player.Repeat() != Player::RepeatMode::Off, has))
+    g.app->player.CycleRepeat();
   y = cy + S(22) + S(24);
 
   // Up next.
@@ -1779,7 +1770,7 @@ void NowPanel(ImDrawList* dl, const Fonts& f, ImVec2 a, ImVec2 b) {
   if (IconButton(dl, "##panelqueue", Icon::Sliders, {x + w - S(10), y + Fs(f.caption) / 2}, S(30), S(18), ink::kSecondary, g.queueOpen)) ToggleQueue();
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Edit the queue");
   y += Fs(f.caption) + S(12);
-  const auto upcoming = g.player.Queue();
+  const auto upcoming = g.app->player.Queue();
   if (upcoming.empty()) {
     dl->AddText(f.meta, Fs(f.meta), {x, y + S(4)}, Ink(ink::kTertiary), has ? "Nothing queued after this song." : "Nothing queued.");
     return;
@@ -1801,13 +1792,13 @@ void NowPanel(ImDrawList* dl, const Fonts& f, ImVec2 a, ImVec2 b) {
     ImGui::PopID();
     y += rowH;
   }
-  if (playId) g.player.PlayQueued(playId);
+  if (playId) g.app->player.PlayQueued(playId);
 }
 
 // --- Drawers: lyrics and the editable queue ----------------------------------------------------
 
 void KaraokeLyrics(const Fonts& f, const LyricsPage& lyrics, float width, bool motion) {
-  const double now = g.player.DisplayTime();
+  const double now = g.app->player.DisplayTime();
   const int active = catalog::ActiveLyricLine(lyrics.lines, now);
   const float viewport = ImGui::GetWindowHeight();
   const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -1830,12 +1821,12 @@ void KaraokeLyrics(const Fonts& f, const LyricsPage& lyrics, float width, bool m
     if (ImGui::IsRectVisible(pos, {pos.x + width, pos.y + height})) {
       ImGui::PushID(i);
       ImGui::SetCursorScreenPos(pos);
-      if (ImGui::InvisibleButton("##lyricline", {width, height}, ImGuiButtonFlags_EnableNav) && g.player.Loaded()) {
-        g.player.Seek(line.time);
+      if (ImGui::InvisibleButton("##lyricline", {width, height}, ImGuiButtonFlags_EnableNav) && g.app->player.Loaded()) {
+        g.app->player.Seek(line.time);
         g.lyricsFollow = true;
       }
       const bool hovered = ImGui::IsItemHovered();
-      if (hovered && g.player.Loaded()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+      if (hovered && g.app->player.Loaded()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
       if (current || hovered) {
         dl->AddRectFilled(pos, pos + ImVec2(width, height - S(6)), Ink(current ? ink::kPress : ink::kHover), S(tk::radius::kMd));
         if (current) dl->AddRectFilled(pos + ImVec2(S(4), S(17)), pos + ImVec2(S(6), height - S(23)), Ink(0.8f), S(1));
@@ -1846,7 +1837,7 @@ void KaraokeLyrics(const Fonts& f, const LyricsPage& lyrics, float width, bool m
       if (current && motion && !line.text.empty()) {
         // LRCLIB gives line timestamps, so the within-line sweep is interpolated, not word timing.
         const double end = i + 1 < (int)lyrics.lines.size() ? lyrics.lines[i + 1].time
-            : std::max(line.time + 1.0, std::min(g.player.Duration(), line.time + 8.0));
+            : std::max(line.time + 1.0, std::min(g.app->player.Duration(), line.time + 8.0));
         const float progress = (float)std::clamp((now - line.time) / std::max(0.1, end - line.time), 0.0, 1.0);
         const float rows = std::max(1.0f, std::round(measured.y / size));
         for (int v = first; v < dl->VtxBuffer.Size; ++v) {
@@ -1898,7 +1889,7 @@ void LyricsDrawer(const Fonts& f, ImVec2 min, ImVec2 max) {
                     ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoScrollbar);
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const int firstVertex = dl->VtxBuffer.Size;
-  const Song* song = g.player.Current();
+  const Song* song = g.app->player.Current();
   DrawerCard(dl, a, b);
   if (song) {
     float fade = 0;
@@ -1964,9 +1955,9 @@ void LyricsDrawer(const Fonts& f, ImVec2 min, ImVec2 max) {
 struct QueueEdit {
   uint64_t play = 0, remove = 0, move = 0, before = 0;
   void Apply() const {
-    if (remove) g.player.RemoveQueued(remove);
-    if (move) g.player.MoveQueued(move, before);
-    if (play) g.player.PlayQueued(play);
+    if (remove) g.app->player.RemoveQueued(remove);
+    if (move) g.app->player.MoveQueued(move, before);
+    if (play) g.app->player.PlayQueued(play);
   }
 };
 
@@ -2068,7 +2059,7 @@ void QueueDrawer(const Fonts& f, ImVec2 min, ImVec2 max) {
   dl->AddText(f.meta, Fs(f.meta), {x, y}, Ink(ink::kTertiary), "Drag to reorder. Click \xC3\x97 to remove.");
   y += Fs(f.meta) + S(22);
 
-  const auto upcoming = g.player.Queue();
+  const auto upcoming = g.app->player.Queue();
   QueueEdit edit;
   auto row = [&](const Song& s, const char* id, bool current, int index = -1) {
     const ImVec2 ra{x - S(8), y}, rb{x + cw + S(8), y + S(54)};
@@ -2101,7 +2092,7 @@ void QueueDrawer(const Fonts& f, ImVec2 min, ImVec2 max) {
     return hit.pressed;
   };
 
-  if (const Song* current = g.player.Current()) {
+  if (const Song* current = g.app->player.Current()) {
     dl->AddText(f.caption, Fs(f.caption), {x, y}, Ink(ink::kSecondary), "Now playing");
     y += Fs(f.caption) + S(10);
     const Song copy = *current;
@@ -2136,8 +2127,8 @@ void SongMenu(const Fonts& f) {
     const bool liked = library::IsLiked(s.id);
     const float w = S(232);
     auto done = [] { ImGui::CloseCurrentPopup(); };
-    if (MenuRow(dl, f, "Play next", w)) { g.player.PlayNext(s); done(); }
-    if (MenuRow(dl, f, "Add to queue", w)) { g.player.AddToQueue(s); done(); }
+    if (MenuRow(dl, f, "Play next", w)) { g.app->player.PlayNext(s); done(); }
+    if (MenuRow(dl, f, "Add to queue", w)) { g.app->player.AddToQueue(s); done(); }
     MenuDivider(dl, w);
     if (MenuRow(dl, f, "Go to album", w, s.albumId != 0)) { Go({View::Album, s.albumId}); if (g.fullOpen) CloseFull(); done(); }
     if (MenuRow(dl, f, "Go to artist", w, s.artistId != 0)) { Go({View::Artist, s.artistId}); if (g.fullOpen) CloseFull(); done(); }
@@ -2155,7 +2146,7 @@ void AlbumMenu(const Fonts& f) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const int64_t id = g.menuAlbum.id, artistId = g.menuAlbum.artistId;
     const float w = S(232);
-    const bool playing = Playing() && g.player.Current() && g.player.Current()->albumId == id;
+    const bool playing = Playing() && g.app->player.Current() && g.app->player.Current()->albumId == id;
     auto done = [] { ImGui::CloseCurrentPopup(); };
     if (MenuRow(dl, f, playing ? "Pause" : "Play", w)) { PlayAlbum(id); done(); }
     if (MenuRow(dl, f, "Go to artist", w, artistId != 0)) { Go({View::Artist, artistId}); done(); }
@@ -2178,7 +2169,7 @@ void AccountMenu(const Fonts& f) {
     const float w = S(240);
     const ImVec2 p = ImGui::GetCursorScreenPos();
     dl->AddText(f.micro, Fs(f.micro), {p.x + S(12), p.y + S(8)}, Ink(ink::kTertiary), "Signed in as");
-    draw::TextEllipsis(dl, f.body, Fs(f.body), {p.x + S(12), p.y + S(26)}, Ink(1), g.settings.email.empty() ? "your som account" : g.settings.email.c_str(), w - S(24));
+    draw::TextEllipsis(dl, f.body, Fs(f.body), {p.x + S(12), p.y + S(26)}, Ink(1), g.app->settings.email.empty() ? "your som account" : g.app->settings.email.c_str(), w - S(24));
     ImGui::Dummy({w, S(52)});
     MenuDivider(dl, w);
     if (MenuRow(dl, f, "Settings", w)) { g.openSettings = true; ImGui::CloseCurrentPopup(); }
@@ -2226,8 +2217,8 @@ void AccentPicker(ImDrawList* dl, const Fonts& f, ImVec2 pos, float width) {
     dl->AddText(f.micro, Fs(f.micro), {c.x - w / 2, pos.y + 2 * r + S(8)}, Ink(on ? 1.0f : ink::kSecondary + (1 - ink::kSecondary) * h.hover), choice.title);
     if (h.pressed && !on) {
       theme::SetAccent(choice.id);
-      g.settings.accent = choice.id;
-      SaveSettings(g.settings);
+      g.app->settings.accent = choice.id;
+      SaveSettings(g.app->settings);
     }
     ImGui::PopID();
   }
@@ -2258,10 +2249,10 @@ void SettingsDialog(const Fonts& f, float W, float H) {
     const bool available = update::Available();
     if (available) {
       dl->AddText(f.body, Fs(f.body), {x, y}, Ink(1), "Check for updates automatically");
-      if (Toggle(dl, "##autoupdate", {x + w - S(40), y + (Fs(f.body) - S(24)) / 2}, g.settings.autoUpdate)) {
-        g.settings.autoUpdate = !g.settings.autoUpdate;
-        SaveSettings(g.settings);
-        update::SetAutomatic(g.settings.autoUpdate);
+      if (Toggle(dl, "##autoupdate", {x + w - S(40), y + (Fs(f.body) - S(24)) / 2}, g.app->settings.autoUpdate)) {
+        g.app->settings.autoUpdate = !g.app->settings.autoUpdate;
+        SaveSettings(g.app->settings);
+        update::SetAutomatic(g.app->settings.autoUpdate);
       }
       y += Fs(f.body) + S(6);
       dl->AddText(f.meta, Fs(f.meta), {x, y}, Ink(ink::kTertiary), "Shortly after launch, then every six hours.");
@@ -2288,7 +2279,7 @@ void SettingsDialog(const Fonts& f, float W, float H) {
     y += Fs(f.caption) + S(12);
     const char* logout = "Log out";
     const float lw = draw::TextWidth(f.label, Fs(f.label), logout);
-    draw::TextEllipsis(dl, f.body, Fs(f.body), {x, y}, Ink(1), g.settings.email.empty() ? "Signed in" : g.settings.email.c_str(), w - lw - S(20));
+    draw::TextEllipsis(dl, f.body, Fs(f.body), {x, y}, Ink(1), g.app->settings.email.empty() ? "Signed in" : g.app->settings.email.c_str(), w - lw - S(20));
     if (LinkText(dl, "##settingslogout", f.label, Fs(f.label), {x + w - lw, y}, logout, lw, 1.0f)) {
       ImGui::CloseCurrentPopup();
       LogOut();
@@ -2326,7 +2317,7 @@ void Transport(ImDrawList* dl, const Fonts& f, const Frame& fr) {
   draw::Wisp(dl, {min.x - S(60), min.y + S(20)}, {min.x + S(520), max.y + S(60)}, g.auroraPhase, 0.16f, true);
   dl->AddLine({min.x, min.y + 0.5f}, {max.x, min.y + 0.5f}, col::kLine);
 
-  const Song* current = g.player.Current();
+  const Song* current = g.app->player.Current();
   const Song s = current ? *current : Song{};
   const bool has = current != nullptr;
   const float cx = std::floor(W / 2), cy = std::floor(min.y + bar / 2);
@@ -2366,12 +2357,12 @@ void Transport(ImDrawList* dl, const Fonts& f, const Frame& fr) {
 
   // Centre: the transport, as in the reference.
   const float step = S(74);
-  if (IconButton(dl, "##shuffle", Icon::Shuffle, {cx - 2 * step, cy}, S(38), S(20), 1.0f, g.player.Shuffle(), has)) g.player.ToggleShuffle();
-  if (IconButton(dl, "##prev", Icon::Previous, {cx - step, cy}, S(40), S(22), 1.0f, false, has)) g.player.Previous();
-  if (PlayDisc(dl, "##play", {cx, cy}, S(tk::size::kControlLg), Playing(), has)) g.player.Toggle();
-  if (IconButton(dl, "##next", Icon::Next, {cx + step, cy}, S(40), S(22), 1.0f, false, has)) g.player.Next();
-  if (IconButton(dl, "##repeat", g.player.Repeat() == "one" ? Icon::RepeatOne : Icon::Repeat, {cx + 2 * step, cy}, S(38), S(20), 1.0f, g.player.Repeat() != "off", has))
-    g.player.CycleRepeat();
+  if (IconButton(dl, "##shuffle", Icon::Shuffle, {cx - 2 * step, cy}, S(38), S(20), 1.0f, g.app->player.Shuffle(), has)) g.app->player.ToggleShuffle();
+  if (IconButton(dl, "##prev", Icon::Previous, {cx - step, cy}, S(40), S(22), 1.0f, false, has)) g.app->player.Previous();
+  if (PlayDisc(dl, "##play", {cx, cy}, S(tk::size::kControlLg), Playing(), has)) g.app->player.Toggle();
+  if (IconButton(dl, "##next", Icon::Next, {cx + step, cy}, S(40), S(22), 1.0f, false, has)) g.app->player.Next();
+  if (IconButton(dl, "##repeat", g.app->player.Repeat() == Player::RepeatMode::One ? Icon::RepeatOne : Icon::Repeat, {cx + 2 * step, cy}, S(38), S(20), 1.0f, g.app->player.Repeat() != Player::RepeatMode::Off, has))
+    g.app->player.CycleRepeat();
 
   // Right: lyrics, queue, volume and the full player.
   const float expandX = W - S(36);
@@ -2381,13 +2372,12 @@ void Transport(ImDrawList* dl, const Fonts& f, const Frame& fr) {
   if (IconButton(dl, "##lyricsbutton", Icon::Lyrics, {lyricsX, cy}, S(36), S(19), g.lyricsOpen ? 1.0f : 0.85f, g.lyricsOpen)) ToggleLyrics();
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Lyrics (Ctrl+Shift+L)");
   const float vw = S(112), vx = lyricsX - S(34) - vw;
-  const bool muted = g.player.Muted() || g.player.Volume() <= 0.001f;
-  float volume = muted ? 0.0f : g.player.Volume();
+  const bool muted = g.app->player.Muted() || g.app->player.Volume() <= 0.001f;
+  float volume = muted ? 0.0f : g.app->player.Volume();
   bool volumeReleased = false;
-  if (Slider(dl, "##volume", {vx, cy}, vw, volume, volumeReleased, S(3)) && std::fabs(volume - g.player.Volume()) > 0.004f)
-    g.player.SetVolume(volume);
-  if (volumeReleased) { g.settings.volume = g.player.Volume(); SaveSettings(g.settings); }
-  if (IconButton(dl, "##mute", muted ? Icon::VolumeMuted : Icon::Volume, {vx - S(24), cy}, S(34), S(20), 1.0f)) g.player.ToggleMute();
+  if (Slider(dl, "##volume", {vx, cy}, vw, volume, volumeReleased, S(3)) && std::fabs(volume - g.app->player.Volume()) > 0.004f)
+    g.app->player.SetVolume(volume);
+  if (IconButton(dl, "##mute", muted ? Icon::VolumeMuted : Icon::Volume, {vx - S(24), cy}, S(34), S(20), 1.0f)) g.app->player.ToggleMute();
   if (IconButton(dl, "##queue", Icon::Queue, {vx - S(68), cy}, S(36), S(19), g.queueOpen ? 1.0f : 0.85f, g.queueOpen)) ToggleQueue();
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("Up next (Ctrl+Shift+U)");
 }
@@ -2442,7 +2432,7 @@ void FadeEdges(ImDrawList* dl, int firstVertex, float top, float bottom, float e
 // soften with distance from it; hovering one sharpens it, clicking seeks there. Scrolling reads
 // ahead, and following resumes a few seconds later.
 void FullLyrics(ImDrawList* dl, ImFont* font, float size, const LyricsPage& lyrics, ImVec2 min, ImVec2 max, bool motion, bool snap) {
-  const double now = g.player.DisplayTime();
+  const double now = g.app->player.DisplayTime();
   const int active = catalog::ActiveLyricLine(lyrics.lines, now);
   const float width = max.x - min.x, viewport = max.y - min.y, anchor = viewport * 0.42f;
   const float gap = size * 0.9f;
@@ -2484,9 +2474,9 @@ void FullLyrics(ImDrawList* dl, ImFont* font, float size, const LyricsPage& lyri
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(pos);
     const bool clicked = ImGui::InvisibleButton("##fullline", {width, std::max(heights[i], 1.0f)});
-    const bool hovered = ImGui::IsItemHovered() && g.player.Loaded();
-    if (clicked && g.player.Loaded()) {
-      g.player.Seek(line.time);
+    const bool hovered = ImGui::IsItemHovered() && g.app->player.Loaded();
+    if (clicked && g.app->player.Loaded()) {
+      g.app->player.Seek(line.time);
       g.fullManualAt = -100;
     }
     if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -2550,8 +2540,8 @@ void FullQueue(ImDrawList* dl, const Fonts& f, ImVec2 min, ImVec2 max) {
   const bool dragging = ImGui::GetDragDropPayload() != nullptr; // the wheel still scrolls, and no row is culled
   if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(min, max) && io.MouseWheel != 0)
     g.fullQueueScroll -= io.MouseWheel * S(90);
-  const auto upcoming = g.player.Queue();
-  const Song* current = g.player.Current();
+  const auto upcoming = g.app->player.Queue();
+  const Song* current = g.app->player.Current();
   const float rowH = S(60), w = max.x - min.x, x = min.x;
   const float cap = Fs(f.caption);
   const float content = Fs(f.title) + S(46) + (current ? cap + S(10) + rowH + S(24) : 0) + cap + S(10) +
@@ -2584,7 +2574,7 @@ void FullQueue(ImDrawList* dl, const Fonts& f, ImVec2 min, ImVec2 max) {
       } else if (IconButton(dl, "##fullremove", Icon::WinClose, {x + w - S(22), y + (rowH - S(4)) / 2}, S(30), S(10), ink::kSecondary)) {
         edit.remove = upcoming[index].id;
       }
-      if (hit.pressed) { if (isCurrent) g.player.Toggle(); else edit.play = upcoming[index].id; }
+      if (hit.pressed) { if (isCurrent) g.app->player.Toggle(); else edit.play = upcoming[index].id; }
       if (!isCurrent) QueueActions(f, upcoming, index, hit.rightClicked, edit);
       else if (hit.rightClicked) OpenSongMenu(s);
     }
@@ -2644,24 +2634,24 @@ bool Glyph(ImDrawList* dl, const char* id, Icon icon, ImVec2 c, float size, floa
 
 // A thick, draggable progress bar with elapsed and remaining time beneath.
 void FullScrubber(ImDrawList* dl, const Fonts& f, ImVec2 pos, float width) {
-  const double duration = std::max(1.0, g.player.Duration());
+  const double duration = std::max(1.0, g.app->player.Duration());
   const Hit h = HitArea("##fullseek", pos, {width, S(16)});
   const bool released = ImGui::IsItemDeactivated();
-  if (h.held && g.player.Loaded()) {
+  if (h.held && g.app->player.Loaded()) {
     g.fullSeeking = true;
     g.fullSeekFraction = std::clamp((ImGui::GetMousePos().x - pos.x) / width, 0.0f, 1.0f);
   }
   if (released && g.fullSeeking) {
-    g.player.Seek(g.fullSeekFraction * duration);
+    g.app->player.Seek(g.fullSeekFraction * duration);
     g.fullSeeking = false;
   }
-  const float fraction = g.fullSeeking ? g.fullSeekFraction : (float)std::clamp(g.player.DisplayTime() / duration, 0.0, 1.0);
+  const float fraction = g.fullSeeking ? g.fullSeekFraction : (float)std::clamp(g.app->player.DisplayTime() / duration, 0.0, 1.0);
   const float grow = Anim(ImGui::GetID("##fullseekgrow"), h.hovered || h.held ? 1.0f : 0.0f);
   const float t = S(7) + S(3) * grow, cy = pos.y + S(8);
   dl->AddRectFilled({pos.x, cy - t / 2}, {pos.x + width, cy + t / 2}, Ink(0.22f), t / 2);
   if (fraction > 0) dl->AddRectFilled({pos.x, cy - t / 2}, {pos.x + std::max(t, width * fraction), cy + t / 2}, Ink(0.85f), t / 2);
   const double time = fraction * duration;
-  const bool has = g.player.Current() != nullptr;
+  const bool has = g.app->player.Current() != nullptr;
   const std::string elapsed = Clock(time), remaining = has ? "-" + Clock(duration - time) : "0:00";
   const float rw = draw::TextWidth(f.micro, Fs(f.micro), remaining.c_str());
   dl->AddText(f.micro, Fs(f.micro), {pos.x, pos.y + S(22)}, Ink(ink::kSecondary), elapsed.c_str());
@@ -2701,20 +2691,20 @@ void FullControls(ImDrawList* dl, const Fonts& f, const Song& s, ImVec2 pos, flo
 
   const float step = (cover - S(44)) / 4;
   const ImVec2 c0{x + S(22), y};
-  if (Glyph(dl, "##fullshuffle", Icon::Shuffle, c0, S(22), g.player.Shuffle() ? 1.0f : 0.5f)) g.player.ToggleShuffle();
-  if (Glyph(dl, "##fullprev", Icon::Previous, c0 + ImVec2(step, 0), S(32), 1.0f)) g.player.Previous();
+  if (Glyph(dl, "##fullshuffle", Icon::Shuffle, c0, S(22), g.app->player.Shuffle() ? 1.0f : 0.5f)) g.app->player.ToggleShuffle();
+  if (Glyph(dl, "##fullprev", Icon::Previous, c0 + ImVec2(step, 0), S(32), 1.0f)) g.app->player.Previous();
   const ImVec2 playC = c0 + ImVec2(2 * step, 0);
-  if (Glyph(dl, "##fullplay", Playing() ? Icon::Pause : Icon::Play, playC, S(46), 1.0f)) g.player.Toggle();
-  if (g.player.Matching()) {
+  if (Glyph(dl, "##fullplay", Playing() ? Icon::Pause : Icon::Play, playC, S(46), 1.0f)) g.app->player.Toggle();
+  if (g.app->player.Matching()) {
     const float t = Time() * 5.0f;
     dl->PathArcTo(playC, S(30), t, t + 1.9f, 32);
     dl->PathStroke(Ink(0.6f), 0, S(2));
     g.animating = true;
   }
-  if (Glyph(dl, "##fullnext", Icon::Next, c0 + ImVec2(3 * step, 0), S(32), 1.0f)) g.player.Next();
-  if (Glyph(dl, "##fullrepeat", g.player.Repeat() == "one" ? Icon::RepeatOne : Icon::Repeat, c0 + ImVec2(4 * step, 0), S(22),
-            g.player.Repeat() == "off" ? 0.5f : 1.0f))
-    g.player.CycleRepeat();
+  if (Glyph(dl, "##fullnext", Icon::Next, c0 + ImVec2(3 * step, 0), S(32), 1.0f)) g.app->player.Next();
+  if (Glyph(dl, "##fullrepeat", g.app->player.Repeat() == Player::RepeatMode::One ? Icon::RepeatOne : Icon::Repeat, c0 + ImVec2(4 * step, 0), S(22),
+            g.app->player.Repeat() == Player::RepeatMode::Off ? 0.5f : 1.0f))
+    g.app->player.CycleRepeat();
 }
 
 void FullPlayer(const Fonts& f, float W, float H, float open) {
@@ -2727,7 +2717,7 @@ void FullPlayer(const Fonts& f, float W, float H, float open) {
   ImGui::PopStyleVar();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImGui::BeginDisabled(!g.fullOpen); // fading out: the interface beneath is live again
-  const Song* current = g.player.Current();
+  const Song* current = g.app->player.Current();
 
   // Backdrop, crossfading between songs.
   const std::string url = current ? current->artwork : "";
@@ -2753,13 +2743,12 @@ void FullPlayer(const Fonts& f, float W, float H, float open) {
   if (ImGui::IsItemHovered()) ImGui::SetTooltip(g.fullscreen ? "Exit full screen (F11)" : "Full screen (F11)");
   const float volW = S(166), volX = right - volW;
   Glass(dl, {volX, top}, {right, top + capH});
-  const bool muted = g.player.Muted() || g.player.Volume() <= 0.001f;
-  if (IconButton(dl, "##fullmute", muted ? Icon::VolumeMuted : Icon::Volume, {volX + S(26), top + capH / 2}, S(30), S(16), 0.85f)) g.player.ToggleMute();
-  float volume = muted ? 0.0f : g.player.Volume();
+  const bool muted = g.app->player.Muted() || g.app->player.Volume() <= 0.001f;
+  if (IconButton(dl, "##fullmute", muted ? Icon::VolumeMuted : Icon::Volume, {volX + S(26), top + capH / 2}, S(30), S(16), 0.85f)) g.app->player.ToggleMute();
+  float volume = muted ? 0.0f : g.app->player.Volume();
   bool volumeReleased = false;
-  if (Slider(dl, "##fullvolume", {volX + S(48), top + capH / 2}, volW - S(66), volume, volumeReleased, S(2), false) && std::fabs(volume - g.player.Volume()) > 0.004f)
-    g.player.SetVolume(volume);
-  if (volumeReleased) { g.settings.volume = g.player.Volume(); SaveSettings(g.settings); }
+  if (Slider(dl, "##fullvolume", {volX + S(48), top + capH / 2}, volW - S(66), volume, volumeReleased, S(2), false) && std::fabs(volume - g.app->player.Volume()) > 0.004f)
+    g.app->player.SetVolume(volume);
   if (g.fullOpen) {
     // Drag the window by the clear band between the capsules; full screen has nothing to drag.
     g.chrome.caption = g.fullscreen ? RECT{} : RECT{(LONG)S(132), 0, (LONG)(volX - S(10)), (LONG)barH};
@@ -2814,9 +2803,9 @@ void FullPlayer(const Fonts& f, float W, float H, float open) {
 }
 
 void ErrorToast(const Fonts& f, float left, float right, float bottom) {
-  if (g.player.ErrorSerial() != g.errorSeen) { g.errorSeen = g.player.ErrorSerial(); g.errorShownAt = ImGui::GetTime(); }
+  if (g.app->player.ErrorSerial() != g.errorSeen) { g.errorSeen = g.app->player.ErrorSerial(); g.errorShownAt = ImGui::GetTime(); }
   const double age = ImGui::GetTime() - g.errorShownAt;
-  const std::string& message = g.player.Error();
+  const std::string& message = g.app->player.Error();
   if (age > 6.0 || message.empty()) return;
   const float alpha = (float)std::clamp(std::min(age / 0.2, (6.0 - age) / 0.4), 0.0, 1.0);
   g.animating = true;
@@ -2844,9 +2833,9 @@ void Shortcuts() {
     if (pressed(ImGuiKey_L)) { if (g.fullOpen) g.fullQueue = false; else ToggleLyrics(); }
     if (pressed(ImGuiKey_U)) { if (g.fullOpen) g.fullQueue = true; else ToggleQueue(); }
     if (io.WantTextInput) return; // Ctrl+Shift+arrows select text
-    if (pressed(ImGuiKey_S)) g.player.ToggleShuffle();
-    if (pressed(ImGuiKey_R)) g.player.CycleRepeat();
-    if (pressed(ImGuiKey_DownArrow)) g.player.ToggleMute();
+    if (pressed(ImGuiKey_S)) g.app->player.ToggleShuffle();
+    if (pressed(ImGuiKey_R)) g.app->player.CycleRepeat();
+    if (pressed(ImGuiKey_DownArrow)) g.app->player.ToggleMute();
     return;
   }
   if (io.KeyCtrl) {
@@ -2869,15 +2858,15 @@ void Shortcuts() {
     if (g.fullOpen) CloseFull();
     else { g.queueOpen = false; g.lyricsOpen = false; }
   }
-  if (pressed(ImGuiKey_Space)) g.player.Toggle();
-  if (io.KeyCtrl && pressed(ImGuiKey_RightArrow)) g.player.Next();
-  else if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_RightArrow) && g.player.Loaded()) g.player.Seek(g.player.DisplayTime() + 5);
-  if (io.KeyCtrl && pressed(ImGuiKey_LeftArrow)) g.player.Previous();
-  else if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_LeftArrow) && g.player.Loaded()) g.player.Seek(g.player.DisplayTime() - 5);
-  if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_UpArrow)) g.player.SetVolume(g.player.Volume() + 0.05f);
-  if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_DownArrow)) g.player.SetVolume(g.player.Volume() - 0.05f);
+  if (pressed(ImGuiKey_Space)) g.app->player.Toggle();
+  if (io.KeyCtrl && pressed(ImGuiKey_RightArrow)) g.app->player.Next();
+  else if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_RightArrow) && g.app->player.Loaded()) g.app->player.Seek(g.app->player.DisplayTime() + 5);
+  if (io.KeyCtrl && pressed(ImGuiKey_LeftArrow)) g.app->player.Previous();
+  else if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_LeftArrow) && g.app->player.Loaded()) g.app->player.Seek(g.app->player.DisplayTime() - 5);
+  if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_UpArrow)) g.app->player.SetVolume(g.app->player.Volume() + 0.05f);
+  if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_DownArrow)) g.app->player.SetVolume(g.app->player.Volume() - 0.05f);
   if (pressed(ImGuiKey_L))
-    if (const Song* s = g.player.Current()) library::ToggleLike(*s);
+    if (const Song* s = g.app->player.Current()) library::ToggleLike(*s);
 }
 
 Frame Measure(float W, float H) {
@@ -2896,20 +2885,20 @@ Frame Measure(float W, float H) {
 
 } // namespace
 
-void AppInit(HWND hwnd, PlayerHost* host, ID3D11Device* device) {
+void AppInit(HWND hwnd, ID3D11Device* device) {
   g.hwnd = hwnd;
-  g.settings = LoadSettings();
-  theme::SetAccent(g.settings.accent);
+  g.app = std::make_unique<AppModel>();
+  catalog::g_catalog = &g.app->catalog;
+  catalog::g_lyrics = &g.app->lyrics;
+  library::g_library = &g.app->library;
+  theme::SetAccent(g.app->settings.accent);
   artwork::Init(device);
-  catalog::Init();
-  library::Load();
-  g.player.Attach(host, g.settings.volume);
-  g.player.onSongStarted = [](const Song& s) { library::AddRecent(s); };
-  if (!library::Recent().empty()) g.player.Restore(library::Recent().front());
-  const size_t userLen = std::min(g.settings.email.size(), sizeof g.loginUser - 1);
-  memcpy(g.loginUser, g.settings.email.data(), userLen);
+  artwork::SetCovers([](std::string id, int size) { return g.app->musicServer.CoverArt(std::move(id), size); });
+  g.app->onServerChanged = [] { artwork::ForgetCovers(); };
+  const size_t userLen = std::min(g.app->settings.email.size(), sizeof g.loginUser - 1);
+  memcpy(g.loginUser, g.app->settings.email.data(), userLen);
   g.loginUser[userLen] = 0;
-  update::Init(g.settings.autoUpdate);
+  update::Init(g.app->settings.autoUpdate);
 }
 
 void AppApplyStyle(float dpi) {
@@ -2972,20 +2961,10 @@ void AppFrame(const Fonts& f, float dpi) {
       g.animating = true;
     }
   }
-  if (g.playAlbumWhenLoaded) {
-    const AlbumPage& page = catalog::GetAlbum(g.playAlbumWhenLoaded);
-    if (page.state == Load::Ready) {
-      if (!page.songs.empty()) g.player.PlayList(page.songs, 0);
-      g.playAlbumWhenLoaded = 0;
-    } else if (page.state == Load::Failed) {
-      g.playAlbumWhenLoaded = 0;
-    }
-  }
-
   const ImGuiIO& io = ImGui::GetIO();
   // The aurora drifts only while music plays (the loop is drawing then anyway) and never when
   // Windows animations are off.
-  if (g.player.ShowPlaying() && Motion()) g.auroraPhase = std::fmod(g.auroraPhase + io.DeltaTime / tk::duration::kAurora, 1.0f);
+  if (g.app->player.ShowPlaying() && Motion()) g.auroraPhase = std::fmod(g.auroraPhase + io.DeltaTime / tk::duration::kAurora, 1.0f);
 
   const Frame fr = Measure(io.DisplaySize.x, io.DisplaySize.y);
   const float W = fr.W, H = fr.H;
@@ -3038,22 +3017,28 @@ void AppFrame(const Fonts& f, float dpi) {
   if (artwork::Animating() || ImGui::IsMouseDragging(ImGuiMouseButton_Left)) g.animating = true;
 }
 
-void AppOnPlayerMessage(const std::string& json) { g.player.OnMessage(json); }
+void AppBecameActive() { if (g.app) g.app->BecameActive(); }
 
 void AppOnMediaKey(int cmd) {
   switch (cmd) {
-    case APPCOMMAND_MEDIA_PLAY_PAUSE: g.player.Toggle(); break;
-    case APPCOMMAND_MEDIA_PLAY: if (!g.player.ShowPlaying()) g.player.Toggle(); break;
-    case APPCOMMAND_MEDIA_PAUSE: case APPCOMMAND_MEDIA_STOP: g.player.Pause(); break;
-    case APPCOMMAND_MEDIA_NEXTTRACK: g.player.Next(); break;
-    case APPCOMMAND_MEDIA_PREVIOUSTRACK: g.player.Previous(); break;
+    case APPCOMMAND_MEDIA_PLAY_PAUSE: g.app->player.Toggle(); break;
+    case APPCOMMAND_MEDIA_PLAY: if (!g.app->player.ShowPlaying()) g.app->player.Toggle(); break;
+    case APPCOMMAND_MEDIA_PAUSE: case APPCOMMAND_MEDIA_STOP: g.app->player.Pause(); break;
+    case APPCOMMAND_MEDIA_NEXTTRACK: g.app->player.Next(); break;
+    case APPCOMMAND_MEDIA_PREVIOUSTRACK: g.app->player.Previous(); break;
   }
 }
 
 void AppShutdown() {
-  g.settings.volume = g.player.Volume();
-  SaveSettings(g.settings);
+  g.app->SaveSettingsNow();
   update::RunPendingInstaller();
+}
+
+void AppClose() {
+  catalog::g_catalog = nullptr;
+  catalog::g_lyrics = nullptr;
+  library::g_library = nullptr;
+  g.app.reset();
 }
 
 const Chrome& AppChrome() { return g.chrome; }
@@ -3062,7 +3047,7 @@ bool AppFullscreen() { return g.fullscreen; }
 
 int AppIdleWaitMs() {
   if (g.animating || g.seeking || g.fullSeeking) return 0;
-  if (g.player.ShowPlaying()) return 33; // waveforms, progress and the aurora at ~30 fps
+  if (g.app->player.ShowPlaying()) return 33; // waveforms, progress and the aurora at ~30 fps
   return 250;
 }
 

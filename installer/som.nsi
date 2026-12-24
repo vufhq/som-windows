@@ -18,7 +18,6 @@ Unicode true
 !endif
 
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\som"
-!define WEBVIEW2_GUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
 Name "som"
 OutFile "${OUTDIR}\som-setup-${VERSION}.exe"
@@ -53,14 +52,6 @@ Function .onInit
   ; InstallDirRegKey restores the previous destination; NSIS still honors /D overrides.
   ; HKCU\Software\som is shared between registry views; uninstall entries are checked in both.
   SetRegView 64
-  ; Playback runs in the Microsoft Edge WebView2 Runtime, which ships with Windows 11.
-  ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\${WEBVIEW2_GUID}" "pv"
-  StrCmp $0 "" 0 found
-  ReadRegStr $0 HKCU "Software\Microsoft\EdgeUpdate\Clients\${WEBVIEW2_GUID}" "pv"
-  StrCmp $0 "" 0 found
-  MessageBox MB_YESNO|MB_ICONINFORMATION "som plays music through the Microsoft Edge WebView2 Runtime, which isn't installed.$\r$\n$\r$\nOpen Microsoft's download page now?" /SD IDNO IDNO found
-  ExecShell "open" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
-  found:
 FunctionEnd
 
 Function .onInstSuccess
@@ -136,8 +127,6 @@ Section "som"
 
   SetOutPath "$INSTDIR"
   File "${SRCDIR}\som.exe"
-  SetOutPath "$INSTDIR\web"
-  File /r "${SRCDIR}\web\*.*"
   SetOutPath "$INSTDIR\fonts"
   File /r "${SRCDIR}\fonts\*.*"
   SetOutPath "$INSTDIR"
@@ -167,8 +156,14 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\web"
   RMDir /r "$INSTDIR\fonts"
   RMDir "$INSTDIR"
-  ; Player cache. Preferences in %APPDATA%\som are kept for a reinstall.
+  ; Left by older versions, which played songs in a WebView2 page.
   RMDir /r "$LOCALAPPDATA\som\WebView2"
+  ; What som can fetch again goes too, unless this is an upgrade. The library and preferences in
+  ; %APPDATA%\som, and the secrets beside these, are kept for a reinstall.
+  ${IfNot} ${Silent}
+    RMDir /r "$LOCALAPPDATA\som\cache"
+    Delete "$LOCALAPPDATA\som\server-songs.json"
+  ${EndIf}
   RMDir "$LOCALAPPDATA\som"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
   DeleteRegKey HKCU "Software\som"

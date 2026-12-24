@@ -30,6 +30,7 @@ public:
   bool Full(int status, const std::string& type, const std::string& body, std::vector<std::pair<std::string, std::string>> headers = {});
   void Wait(double seconds); // returns early when the server is stopping
   bool KeepOpen() const { return keepOpen_; }
+  void End() { keepOpen_ = false; } // closes the connection politely, however much was promised
   void Drop(); // cuts the connection, as a server that dies would
 
 private:

@@ -1,10 +1,11 @@
 # The regression tests. `ctest -j` runs every group at once; none of them needs the internet, a music
 # server or an account. som_tests <group> [name] runs one group, or one test, by hand.
 add_executable(som_tests
-  test_main.cpp fake_http.cpp
-  async_tests.cpp catalog_tests.cpp json_tests.cpp library_tests.cpp lyrics_tests.cpp music_server_tests.cpp net_tests.cpp picture_tests.cpp
+  test_main.cpp fake_http.cpp fake_music.cpp
+  async_tests.cpp audio_host_tests.cpp audio_tests.cpp catalog_tests.cpp json_tests.cpp library_tests.cpp lyrics_tests.cpp music_server_tests.cpp net_tests.cpp picture_tests.cpp player_tests.cpp
   playlist_tests.cpp secrets_tests.cpp server_index_tests.cpp text_tests.cpp update_tests.cpp)
 target_include_directories(som_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(som_tests PRIVATE SOM_TEST_AUDIO="${CMAKE_CURRENT_SOURCE_DIR}/audio")
 target_link_libraries(som_tests PRIVATE som_core ws2_32)
 
 function(som_test name)
@@ -17,12 +18,16 @@ function(som_test name)
 endfunction()
 
 # One CTest entry per group, so they run side by side.
-foreach(group json async secrets files net net_time net_total text library settings lyrics format playlist_order catalog update music_server server_index picture)
+foreach(group json async audio audio_host secrets files net net_time net_total text library settings lyrics format playlist_order catalog update music_server server_index picture player)
   som_test(${group} som_tests ${group})
 endforeach()
 
-# The 0.5 app's own tests, until each part they cover is replaced.
+# The 0.5 interface's own tests, until its screens are rebuilt.
 add_executable(som_model_tests model_tests.cpp ${CMAKE_SOURCE_DIR}/src/draw.cpp)
-target_include_directories(som_model_tests PRIVATE ${WEBVIEW2_DIR}/include)
 target_link_libraries(som_model_tests PRIVATE som_core imgui)
 som_test(model som_model_tests)
+
+# For trying the app by hand: a music server and an account service that never leave this PC.
+add_executable(som_fake_server fake_server_main.cpp fake_http.cpp fake_music.cpp)
+target_compile_definitions(som_fake_server PRIVATE SOM_TEST_AUDIO="${CMAKE_CURRENT_SOURCE_DIR}/audio")
+target_link_libraries(som_fake_server PRIVATE som_core ws2_32)

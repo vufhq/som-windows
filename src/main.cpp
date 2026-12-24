@@ -1,5 +1,5 @@
-// som for Windows: a Dear ImGui (DirectX 11) music app on real catalog data, playing through the
-// official YouTube player.
+// som for Windows: a Dear ImGui (DirectX 11) music app on real catalog data, playing from the
+// listener's own music server.
 #include <windows.h>
 #include <windowsx.h>
 #include <dwmapi.h>
@@ -20,7 +20,6 @@
 #include "net.h"
 #include "theme.h"
 #include "util.h"
-#include "webview.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -34,7 +33,6 @@ UINT g_resizeWidth = 0, g_resizeHeight = 0;
 bool g_occluded = false;
 bool g_frameDue = false; // a network result arrived; draw it without waiting out the idle delay
 
-som::PlayerHost g_host;
 som::Fonts g_fonts;
 float g_dpi = 1.0f;
 bool g_fontsDirty = true;
@@ -223,6 +221,9 @@ LRESULT WINAPI WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       }
       break;
     }
+    case WM_ACTIVATE:
+      if (LOWORD(wParam) != WA_INACTIVE) som::AppBecameActive();
+      break;
     case WM_ERASEBKGND:
       return 1;
     case WM_SYSCOMMAND:
@@ -230,7 +231,6 @@ LRESULT WINAPI WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       break;
     case WM_CLOSE:
       som::AppShutdown();
-      g_host.Close();
       DestroyWindow(hwnd);
       return 0;
     case WM_DESTROY:
@@ -245,11 +245,6 @@ DWORD SleepMs(long long ms) {
   const double timer = som::async::SecondsUntilNextTimer();
   if (timer >= 0) ms = std::min(ms, (long long)(timer * 1000) + 1);
   return (DWORD)std::clamp(ms, 0ll, (long long)INFINITE);
-}
-
-std::wstring WebViewDataDir() {
-  const std::wstring local = som::files::Local();
-  return local.empty() ? local : local + L"\\WebView2";
 }
 
 } // namespace
@@ -320,9 +315,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
 
   som::async::SetWaker([hwnd] { PostMessageW(hwnd, kNetWake, 0, 0); });
   som::net::Init();
-  som::AppInit(hwnd, &g_host, g_device);
+  som::AppInit(hwnd, g_device);
   BuildFonts();
-  g_host.Create(hwnd, g_exeDir + L"\\web", WebViewDataDir(), [](const std::string& json) { som::AppOnPlayerMessage(json); });
 
   ShowWindow(hwnd, showCmd == SW_SHOWMINIMIZED ? SW_SHOWMINIMIZED : SW_SHOWNORMAL);
   UpdateWindow(hwnd);
@@ -331,8 +325,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
   bool done = false;
   auto lastFrame = Clock::now();
   while (!done) {
-    // A lighter footprint. Messages are always pumped (the player page and the network talk to us
-    // through them) but a frame is drawn only when it is due: right away after input or a network
+    // A lighter footprint. Messages are always pumped (the network and the player talk to us through
+    // them) but a frame is drawn only when it is due: right away after input or a network
     // result, otherwise when the UI's wait has passed (0 while animating, ~33 ms while music plays,
     // 250 ms when nothing moves). Minimized, nothing is drawn at all.
     for (;;) {
@@ -384,6 +378,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
   }
 
   som::async::SetWaker({});
+  som::AppClose();
   som::net::Shutdown();
   som::artwork::Shutdown();
   ImGui_ImplDX11_Shutdown();

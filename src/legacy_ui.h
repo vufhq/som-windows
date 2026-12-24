@@ -1,5 +1,4 @@
 #pragma once
-#include <memory>
 #include "catalog.h"
 #include "library.h"
 
@@ -9,9 +8,8 @@ namespace som {
 using LyricsPage = Lyrics::Page;
 
 namespace catalog {
-inline std::unique_ptr<Catalog> g_catalog;
-inline std::unique_ptr<Lyrics> g_lyrics;
-inline void Init() { g_catalog = std::make_unique<Catalog>(); g_lyrics = std::make_unique<Lyrics>(); }
+inline Catalog* g_catalog = nullptr;
+inline Lyrics* g_lyrics = nullptr;
 inline const std::string& CountryName() { return g_catalog->CountryName(); }
 inline void Search(const std::string& q) { g_catalog->PerformSearch(q); }
 inline void RetrySearch() { g_catalog->RetrySearch(); }
@@ -28,8 +26,7 @@ inline void RetryTop() { g_catalog->RetryTop(); }
 } // namespace catalog
 
 namespace library {
-inline std::unique_ptr<MusicLibrary> g_library;
-inline void Load() { g_library = std::make_unique<MusicLibrary>(); }
+inline MusicLibrary* g_library = nullptr;
 inline const std::vector<Song>& Liked() { return g_library->Liked(); }
 inline const std::vector<Song>& Recent() { return g_library->Recent(); }
 inline std::vector<Album> RecentAlbums() { return g_library->RecentAlbums(); }

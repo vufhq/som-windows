@@ -7,8 +7,6 @@ struct ID3D11Device;
 
 namespace som {
 
-class PlayerHost;
-
 // One font per text style in the design tokens (som_tokens.h, `type`), baked at its size.
 struct Fonts {
   ImFont* wordmark = nullptr;   // wordmark    Inter SemiBold 32
@@ -31,12 +29,13 @@ struct Chrome {
   RECT holes[4]{}; // controls inside the band (the search field, the avatar), also excluded
 };
 
-void AppInit(HWND hwnd, PlayerHost* host, ID3D11Device* device);
+void AppInit(HWND hwnd, ID3D11Device* device);
 void AppApplyStyle(float dpi);
 void AppFrame(const Fonts& fonts, float dpi);
-void AppOnPlayerMessage(const std::string& json);
+void AppBecameActive(); // Windows has brought som to the front
 void AppOnMediaKey(int appCommand);
-void AppShutdown();
+void AppShutdown(); // the window is closing: saves what there is to save
+void AppClose();    // everything behind the interface goes, once the window has
 
 const Chrome& AppChrome();
 // The window covers its monitor (the full player's full screen): no resize border or frame inset.
