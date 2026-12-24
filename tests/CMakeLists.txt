@@ -3,7 +3,7 @@
 add_executable(som_tests
   test_main.cpp fake_account.cpp fake_http.cpp fake_music.cpp
   account_tests.cpp app_model_tests.cpp async_tests.cpp audio_host_tests.cpp audio_tests.cpp catalog_tests.cpp json_tests.cpp library_tests.cpp lyrics_tests.cpp music_server_tests.cpp net_tests.cpp picture_tests.cpp player_tests.cpp
-  playlist_store_tests.cpp playlist_tests.cpp secrets_tests.cpp server_index_tests.cpp text_tests.cpp update_tests.cpp)
+  playlist_store_tests.cpp playlist_tests.cpp recommender_tests.cpp secrets_tests.cpp server_index_tests.cpp text_tests.cpp update_tests.cpp)
 target_include_directories(som_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(som_tests PRIVATE SOM_TEST_AUDIO="${CMAKE_CURRENT_SOURCE_DIR}/audio")
 target_link_libraries(som_tests PRIVATE som_core ws2_32)
@@ -18,7 +18,7 @@ function(som_test name)
 endfunction()
 
 # One CTest entry per group, so they run side by side.
-foreach(group json async audio audio_host secrets files net net_time net_total text library settings lyrics format playlist_order catalog update music_server server_index picture player account playlists app)
+foreach(group json async audio audio_host secrets files net net_time net_total text library settings lyrics format playlist_order catalog update music_server server_index picture player account playlists app recommender listening autoplay for_you)
   som_test(${group} som_tests ${group})
 endforeach()
 

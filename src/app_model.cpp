@@ -4,15 +4,27 @@
 #include "util.h"
 
 namespace som {
+namespace {
+
+std::wstring ProfileFile(const wchar_t* name) {
+  const std::wstring folder = files::Roaming();
+  return folder.empty() ? L"" : folder + L"\\" + name;
+}
+
+} // namespace
 
 AppModel::AppModel(Outside outside)
     : settings(LoadSettings()), musicServer(std::move(outside.music)), serverIndex(musicServer, ServerIndex::DefaultPath()),
-      audioHost(std::move(outside.speakers), {}), player(&serverIndex), account(std::move(outside.project), AccountStorage(), std::move(outside.account)) {
+      audioHost(std::move(outside.speakers), {}), player(&serverIndex), account(std::move(outside.project), AccountStorage(), std::move(outside.account)),
+      listening(ProfileFile(L"listening.json")), blocklist(ProfileFile(L"hidden.json")), autoplay(Sources(), settings.autoplay), forYou(Sources()) {
   musicServer.SetConfig(ServerConfiguration(settings));
   audioHost.headers = [this](const std::string& url) { return musicServer.HeadersFor(url); };
   player.StartWithVolume(settings.volume);
   player.onVolume = [this](float volume) { settings.volume = volume; SaveSettingsSoon(); };
   player.onSongStarted = [this](const Song& song) { library.AddRecent(song); };
+  player.onSongLeft = [this](const Player::Played& played) { listening.Record(played); };
+  // The end of an album, playlist or queue is a cue to find more, before the music stops.
+  player.onRunningLow = [this] { autoplay.Refill(); };
   player.Attach(&audioHost);
   // The list of songs kept from last time, then a fresh one if the server has changed since.
   async::Spawn([this, alive = std::weak_ptr<int>(alive_)]() -> Task<void> {
@@ -92,9 +104,8 @@ void AppModel::AccountChanged() {
   }
   // Each account keeps its own copy, so a second person signing in on the same PC sees only theirs.
   const auto id = Uuid::Parse(user->id);
-  const std::wstring folder = files::Roaming();
   playlists.Open(std::make_shared<SupabasePlaylists>(account.Config()->url, [this](net::Request request) { return account.Authorized(std::move(request)); }),
-                 id && !folder.empty() ? folder + L"\\accounts\\" + Widen(id->Lower()) + L"\\playlists.json" : L"");
+                 id ? ProfileFile((L"accounts\\" + Widen(id->Lower()) + L"\\playlists.json").c_str()) : L"");
 }
 
 Task<void> AppModel::SignOut() {
@@ -110,6 +121,45 @@ void AppModel::AddToPlaylist(const std::vector<Song>& songs, const Uuid& id) {
   if (added == 0) Announce(songs.size() == 1 ? "Already in " + name : "Those songs are already in " + name);
   else if (added == 1) Announce("Added to " + name);
   else Announce("Added " + std::to_string(added) + " songs to " + name);
+}
+
+// --- Recommendations --------------------------------------------------------------------------------
+
+void AppModel::SetAutoplay(bool enabled) {
+  settings.autoplay = enabled;
+  SaveSettingsNow();
+  autoplay.SetEnabled(enabled);
+}
+
+std::vector<ArtistRef> AppModel::TopArtists(size_t limit) const {
+  std::vector<Song> kept;
+  for (const Playlist& p : playlists.Playlists()) for (const PlaylistEntry& e : p.entries) kept.push_back(e.song);
+  std::map<int64_t, std::string> names;
+  for (const auto* list : {&library.Liked(), &library.Recent(), &std::as_const(kept)}) for (const Song& s : *list) if (s.artistId) names.emplace(s.artistId, s.artist);
+  std::vector<ArtistRef> out;
+  for (const int64_t id : recommender::TopArtists(recommender::TasteOf(library.Liked(), library.Recent(), kept), limit))
+    if (const auto name = names.find(id); name != names.end()) out.push_back({id, name->second});
+  return out;
+}
+
+void AppModel::NotInterested(const Song& song) {
+  const Song copy = song; // it may be in a list that is about to change
+  blocklist.HideSong(copy);
+  DropFromRecommendations([&](const Song& s) { return s.id == copy.id; });
+  Announce("You won't get \u201C" + copy.title + "\u201D in recommendations");
+}
+
+void AppModel::NotInterestedInArtistOf(const Song& song) {
+  const Song copy = song;
+  blocklist.HideArtistOf(copy);
+  DropFromRecommendations([&](const Song& s) { return s.artistId == copy.artistId; });
+  Announce("You won't get " + copy.artist + " in recommendations");
+}
+
+void AppModel::DropFromRecommendations(const std::function<bool(const Song&)>& matches) {
+  player.RemoveQueuedAutoplay(matches);
+  if (const Song* current = player.Current(); current && player.CurrentOrigin() == Player::Origin::Autoplay && matches(*current)) player.Next();
+  forYou.RefreshIfNeeded(true);
 }
 
 void AppModel::Announce(std::string message) { notice_ = {std::move(message), notice_.serial + 1}; }

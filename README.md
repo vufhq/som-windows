@@ -84,7 +84,8 @@ ImGui UI (C++)
   `src/speakers.cpp` is Windows' sound output. `src/library.cpp`: liked and recent.
 - `src/music_server.cpp` and `src/server_index.cpp`: the listener's server, its home and away
   addresses, and the list of songs it has. `src/account.cpp` and `src/playlist_store.cpp`: the som
-  account, and its playlists, kept on this PC and synced. `src/app_model.cpp` wires everything together.
+  account, and its playlists, kept on this PC and synced. `src/listening_log.cpp`, `src/recommender.cpp`
+  and `src/autoplay.cpp`: what was skipped or heard out, and the picks made from it. `src/app_model.cpp` wires everything together.
 
 Set `SOM_UPDATE_URL` to point the app at another update manifest (plain `http` is accepted only for
 `localhost`). Builds that weren't installed by the installer only look for updates when it is set.

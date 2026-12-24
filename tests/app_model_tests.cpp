@@ -138,3 +138,40 @@ TEST(app, ABuildWithoutAnAccountServiceSaysSo) {
   REQUIRE(!answer);
   CHECK(answer.Error().kind == AccountError::Kind::NotConfigured);
 }
+
+TEST(app, NotInterestedDropsTheSongFromAutoplayAndSaysSo) {
+  test::NewProfile();
+  fake::AccountServer accounts;
+  auto app = Launch(accounts);
+  app->autoplay.SetEnabled(false);
+  app->player.Play({Track(1, "One")}, 0);
+  Song two = Track(2, "Two"), three = Track(3, "Three"), four = Track(4, "Four");
+  two.artistId = three.artistId = 9;
+  app->player.AppendAutoplay({two, three, four});
+  app->NotInterested(two);
+  CHECK_EQ(app->GetNotice().message, S("You won't get “Two” in recommendations"));
+  CHECK_EQ(app->player.Queue().size(), size_t(2));
+  app->player.Next(); // autoplay's pick is playing now, so it is skipped
+  CHECK_EQ(app->player.Current()->id, int64_t(3));
+  app->NotInterestedInArtistOf(three);
+  CHECK_EQ(app->GetNotice().message, S("You won't get Someone in recommendations"));
+  CHECK_EQ(app->player.Current()->id, int64_t(4));
+  CHECK(Blocklist(files::Roaming() + L"\\hidden.json").Blocks(two));
+}
+
+TEST(app, WhatWasPlayedIsLoggedAndTheAutoplaySettingIsKept) {
+  test::NewProfile();
+  fake::AccountServer accounts;
+  {
+    auto app = Launch(accounts);
+    CHECK(app->autoplay.Enabled());
+    app->SetAutoplay(false);
+    Song liked = Track(5, "Five");
+    liked.artistId = 50;
+    app->ToggleLike(liked);
+    const auto top = app->TopArtists(8);
+    REQUIRE(top.size() == 1);
+    CHECK(top[0].id == 50 && top[0].name == "Someone");
+  }
+  CHECK(!Launch(accounts)->autoplay.Enabled());
+}

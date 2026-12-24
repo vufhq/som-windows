@@ -63,6 +63,16 @@ at commit `1acd3a1` (branch `fix/mac-full-player`).
 | The project and key the build signs in to | `Config/Supabase.xcconfig` | `config/supabase.conf` | done: the same two lines, never committed; anything but a publishable key is left out | built with and without it |
 | "This build of som isn't connected to an account service." | `Services/Account.swift` | `src/account.*` | different: names `config/supabase.conf` | seen in the app |
 
+## Recommendations
+
+| Feature | Swift source | Here | Status | Checked by |
+| --- | --- | --- | --- | --- |
+| Listening log: skipped, partly heard, heard out; sessions (`listening.json`) | `Services/ListeningLog.swift` | `src/listening_log.*` | done, in the Mac's format; one damaged event is skipped, where the Mac drops the file | `listening` tests; written while skipping in the app |
+| "Not interested" (`hidden.json`) | `Services/ListeningLog.swift` | `src/listening_log.*`, `src/app_model.*` | done, in the Mac's format | `listening`, `app` tests |
+| Taste, ranking, spreading artists out, discovery | `Services/Recommender.swift` | `src/recommender.*` | done | `recommender` tests |
+| What plays when the queue ends | `Services/Continuation.swift`, `Autoplay.swift` | `src/recommender.*`, `src/autoplay.*` | done | `recommender`, `autoplay` tests; skipped through a queue in the app until autoplay carried on |
+| For you | `Services/ForYou.swift` | `src/autoplay.*` | done | `for_you` tests with pretend services |
+
 ## Playback
 
 | Feature | Swift source | Here | Status | Checked by |

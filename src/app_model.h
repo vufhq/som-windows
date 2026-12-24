@@ -5,8 +5,10 @@
 #include <string>
 #include "account.h"
 #include "audio_host.h"
+#include "autoplay.h"
 #include "catalog.h"
 #include "library.h"
+#include "listening_log.h"
 #include "lyrics.h"
 #include "music_server.h"
 #include "player.h"
@@ -49,6 +51,10 @@ public:
   Player player;
   Account account;
   PlaylistStore playlists;
+  ListeningLog listening; // what the listener skips and hears out on this PC, for recommendations
+  Blocklist blocklist;    // "Not interested": songs and artists recommendations leave out
+  Autoplay autoplay;
+  ForYou forYou;
 
   // Windows has brought som to the front, perhaps somewhere else: chooses between the home and away
   // addresses afresh, and looks for songs added to the server meanwhile.
@@ -70,6 +76,14 @@ public:
   // Adds the songs to a playlist, and says so.
   void AddToPlaylist(const std::vector<Song>& songs, const Uuid& id);
 
+  void SetAutoplay(bool enabled); // and saves the setting
+  // The artists the listener plays, likes and keeps in playlists most, strongest first.
+  std::vector<ArtistRef> TopArtists(size_t limit) const;
+  // Leaves the song, or everything by its artist, out of For you and autoplay from now on, and skips it if
+  // autoplay is playing it.
+  void NotInterested(const Song& song);
+  void NotInterestedInArtistOf(const Song& song);
+
   void Announce(std::string message);
   const Notice& GetNotice() const { return notice_; }
 
@@ -80,6 +94,8 @@ private:
   static std::optional<MusicServer::Configuration> ServerConfiguration(const Settings& settings);
   Account::Storage AccountStorage();
   void AccountChanged();
+  Autoplay::Sources Sources() { return {player, catalog, library, playlists, listening, blocklist, serverIndex}; }
+  void DropFromRecommendations(const std::function<bool(const Song&)>& matches);
   Task<void> PlayAlbumWhenLoaded(int64_t id, CancelToken cancel);
 
   std::shared_ptr<int> alive_ = std::make_shared<int>(); // for what is still queued when this goes

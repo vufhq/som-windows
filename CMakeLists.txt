@@ -26,6 +26,7 @@ add_library(som_core STATIC
   src/audio_host.cpp
   src/audio_player.cpp
   src/audio_track.cpp
+  src/autoplay.cpp
   src/catalog.cpp
   src/dates.cpp
   src/files.cpp
@@ -34,6 +35,7 @@ add_library(som_core STATIC
   src/http_cache.cpp
   src/json.cpp
   src/library.cpp
+  src/listening_log.cpp
   src/lyrics.cpp
   src/model.cpp
   src/music_server.cpp
@@ -42,6 +44,7 @@ add_library(som_core STATIC
   src/player.cpp
   src/playlist.cpp
   src/playlist_store.cpp
+  src/recommender.cpp
   src/secrets.cpp
   src/server_index.cpp
   src/server_music.cpp
