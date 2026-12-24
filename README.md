@@ -83,7 +83,8 @@ ImGui UI (C++)
   `src/audio_track.cpp` finds its place and decodes it, `src/audio_player.cpp` keeps it going and
   `src/speakers.cpp` is Windows' sound output. `src/library.cpp`: liked and recent.
 - `src/music_server.cpp` and `src/server_index.cpp`: the listener's server, its home and away
-  addresses, and the list of songs it has. `src/app_model.cpp` wires everything together.
+  addresses, and the list of songs it has. `src/account.cpp` and `src/playlist_store.cpp`: the som
+  account, and its playlists, kept on this PC and synced. `src/app_model.cpp` wires everything together.
 
 Set `SOM_UPDATE_URL` to point the app at another update manifest (plain `http` is accepted only for
 `localhost`). Builds that weren't installed by the installer only look for updates when it is set.
@@ -115,6 +116,10 @@ winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait
 winget install Kitware.CMake
 winget install NSIS.NSIS
 ```
+
+som signs in through a Supabase project. Copy `config/supabase.example.conf` to `config/supabase.conf`
+(not committed) and fill in the project ref and publishable key. Without that file som still builds,
+and says it isn't connected to an account service.
 
 Then:
 

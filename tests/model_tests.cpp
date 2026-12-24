@@ -38,8 +38,11 @@ static som::Song Song(int64_t id, int64_t album = 10) {
 
 // A listener whose server never answers, so anything can be queued.
 static void NewListener() {
-  som::g.app = std::make_unique<som::AppModel>([] { return std::make_unique<fake::Speakers>(std::make_shared<fake::Heard>()); },
-                                               [](som::net::Request, som::CancelToken) { return som::async::Promise<som::net::Response>().GetTask(); });
+  som::AppModel::Outside outside;
+  outside.speakers = [] { return std::make_unique<fake::Speakers>(std::make_shared<fake::Heard>()); };
+  outside.music = [](som::net::Request, som::CancelToken) { return som::async::Promise<som::net::Response>().GetTask(); };
+  outside.project.reset();
+  som::g.app = std::make_unique<som::AppModel>(std::move(outside));
   som::g.app->musicServer.SetConfig(fixtures::ServerConfig());
   som::g.app->serverIndex.SettingsChanged();
   som::catalog::g_catalog = &som::g.app->catalog;

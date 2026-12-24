@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdlib>
 #include <functional>
 #include <sstream>
 #include <string>
@@ -33,7 +34,11 @@ bool Until(const std::function<bool()>& done, double seconds = 10);
 // Runs what is ready, and nothing that has to wait.
 void Settle();
 template <class T> T Wait(som::Task<T> task, double seconds = 10) {
-  if (!Until([&] { return task.Done(); }, seconds)) { Fail(__FILE__, __LINE__, "a task never finished"); if constexpr (!std::is_void_v<T>) return T{}; }
+  if (!Until([&] { return task.Done(); }, seconds)) { 
+    Fail(__FILE__, __LINE__, "a task never finished");
+    if constexpr (std::is_default_constructible_v<T>) return T{};
+    else if constexpr (!std::is_void_v<T>) std::exit(1); // there is nothing to carry on with
+  }
   if constexpr (!std::is_void_v<T>) return task.Value();
 }
 // A fresh, empty profile folder for this test, so nothing touches the real library.

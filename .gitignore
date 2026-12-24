@@ -2,3 +2,5 @@ build/
 dist/
 *.user
 .vs/
+# Supabase project settings for local builds (see config/supabase.example.conf)
+config/supabase.conf

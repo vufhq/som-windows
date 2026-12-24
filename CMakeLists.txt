@@ -20,6 +20,7 @@ endif()
 
 # Everything that has no window: models, services and files. The tests use the same library.
 add_library(som_core STATIC
+  src/account.cpp
   src/app_model.cpp
   src/async.cpp
   src/audio_host.cpp
@@ -40,6 +41,7 @@ add_library(som_core STATIC
   src/picture.cpp
   src/player.cpp
   src/playlist.cpp
+  src/playlist_store.cpp
   src/secrets.cpp
   src/server_index.cpp
   src/server_music.cpp
@@ -50,6 +52,32 @@ add_library(som_core STATIC
   src/update.cpp
 )
 target_include_directories(som_core PUBLIC src)
+
+# som signs in to a Supabase project, named in config/supabase.conf, which is not committed: copy
+# config/supabase.example.conf and fill it in. Without it som builds, and says it isn't connected.
+set(SOM_SUPABASE_PROJECT "")
+set(SOM_SUPABASE_KEY "")
+set(SOM_SUPABASE_CONF ${CMAKE_SOURCE_DIR}/config/supabase.conf CACHE FILEPATH "The project and publishable key som signs in to")
+if(EXISTS ${SOM_SUPABASE_CONF})
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${SOM_SUPABASE_CONF})
+  foreach(name SOM_SUPABASE_PROJECT SOM_SUPABASE_KEY)
+    file(STRINGS ${SOM_SUPABASE_CONF} line REGEX "^[ \t]*${name}[ \t]*=" LIMIT_COUNT 1)
+    if(line MATCHES "=[ \t]*([^ \t]+)")
+      set(${name} ${CMAKE_MATCH_1})
+    endif()
+  endforeach()
+  # A secret or service-role key bypasses row-level security, so it must never end up in som.exe.
+  if(NOT SOM_SUPABASE_KEY MATCHES "^sb_publishable_[A-Za-z0-9_-]+$" OR NOT SOM_SUPABASE_PROJECT MATCHES "^[a-z0-9]+$")
+    message(WARNING "config/supabase.conf needs a project ref and a publishable key (sb_publishable_...). som is built without accounts.")
+    set(SOM_SUPABASE_PROJECT "")
+    set(SOM_SUPABASE_KEY "")
+  endif()
+endif()
+set_source_files_properties(src/account.cpp PROPERTIES COMPILE_DEFINITIONS
+  "SOM_SUPABASE_PROJECT=\"${SOM_SUPABASE_PROJECT}\";SOM_SUPABASE_KEY=\"${SOM_SUPABASE_KEY}\"")
+if(SOM_BUILD_TESTS)
+  target_compile_definitions(som_core PRIVATE SOM_DEVELOPMENT)
+endif()
 target_link_libraries(som_core PUBLIC winhttp ws2_32 iphlpapi crypt32 bcrypt icu shell32 ole32 oleaut32 propsys advapi32 windowscodecs
   mfplat mfreadwrite mfuuid delayimp mmdevapi avrt)
 # Windows' "N" editions have no Media Foundation until it is added; som still has to start and say so.

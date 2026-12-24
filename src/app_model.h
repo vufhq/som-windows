@@ -3,12 +3,14 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include "account.h"
 #include "audio_host.h"
 #include "catalog.h"
 #include "library.h"
 #include "lyrics.h"
 #include "music_server.h"
 #include "player.h"
+#include "playlist_store.h"
 #include "server_index.h"
 #include "settings.h"
 
@@ -21,11 +23,19 @@ struct Notice {
 };
 
 // Everything behind the interface, wired together: the catalog, the library and the player. Songs
-// stream from the listener's own music server, and `serverIndex` knows which ones it has.
+// stream from the listener's own music server, and `serverIndex` knows which ones it has. It also holds
+// the listener's som account and the playlists that belong to it.
 class AppModel {
 public:
-  // Tests pass speakers and a music server of their own.
-  explicit AppModel(MakeAudioDevice speakers = MakeSpeakers, MusicServer::Request music = {});
+  // What it reaches outside the app. Tests pass their own.
+  struct Outside {
+    MakeAudioDevice speakers = MakeSpeakers;
+    MusicServer::Request music;
+    std::optional<SupabaseConfig> project = SupabaseConfig::FromBuild();
+    Account::Request account;
+  };
+  AppModel() : AppModel(Outside{}) {}
+  explicit AppModel(Outside outside);
   ~AppModel();
   AppModel(const AppModel&) = delete;
 
@@ -37,6 +47,8 @@ public:
   ServerIndex serverIndex; // the songs on the listener's music server
   AudioHost audioHost;
   Player player;
+  Account account;
+  PlaylistStore playlists;
 
   // Windows has brought som to the front, perhaps somewhere else: chooses between the home and away
   // addresses afresh, and looks for songs added to the server meanwhile.
@@ -54,6 +66,10 @@ public:
   // is the one in the player.
   void PlayAlbum(int64_t id);
 
+  Task<void> SignOut();
+  // Adds the songs to a playlist, and says so.
+  void AddToPlaylist(const std::vector<Song>& songs, const Uuid& id);
+
   void Announce(std::string message);
   const Notice& GetNotice() const { return notice_; }
 
@@ -62,6 +78,8 @@ public:
 
 private:
   static std::optional<MusicServer::Configuration> ServerConfiguration(const Settings& settings);
+  Account::Storage AccountStorage();
+  void AccountChanged();
   Task<void> PlayAlbumWhenLoaded(int64_t id, CancelToken cancel);
 
   std::shared_ptr<int> alive_ = std::make_shared<int>(); // for what is still queued when this goes

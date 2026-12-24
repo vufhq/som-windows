@@ -5,7 +5,9 @@
 //                   [--slow <bytes per second>] [--stall <bytes>] [--drop <bytes>] [--ignore-ranges]
 //                   [--redirect] [--reject-key]
 //
-// --profile sets up a som profile that uses it: start som with SOM_PROFILE_DIR=<folder>. --songs adds
+// --profile sets up a som profile that uses it: start som with SOM_PROFILE_DIR=<folder> and
+// SOM_FAKE_ACCOUNT_PORT=<port + 1>. Any email signs in there with any password but "wrong-password", and
+// the invite code SMTRY222 creates an account. --songs adds
 // songs, one a line: title, artist, album, seconds, year and genre, separated by tabs. --sound is what
 // they all sound like (a quiet tone is kindest).
 #include <winsock2.h>
@@ -15,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include "fake_account.h"
 #include "fake_music.h"
 #include "files.h"
 #include "json.h"
@@ -127,10 +130,7 @@ int main(int argc, char** argv) {
   server.redirect = flag("--redirect");
   server.rejectKey = flag("--reject-key");
 
-  fake::HttpServer account([](const fake::HttpRequest& request, fake::HttpReply& reply) {
-    if (request.path == "/auth/v1/token") reply.Full(200, "application/json", R"({"access_token":"fake","refresh_token":"fake","expires_in":3600})");
-    else reply.Full(404, "application/json", "{}");
-  }, port + 1);
+  fake::AccountServer account(port + 1);
 
   if (!profile.empty()) {
     som::files::SetProfile(std::filesystem::absolute(som::Widen(profile)).wstring());

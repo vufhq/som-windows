@@ -29,7 +29,6 @@
 #include "draw.h"
 #include "json.h"
 #include "legacy_ui.h"
-#include "legacy_net.h"
 #include "net.h"
 #include "theme.h"
 #include "update.h"
@@ -84,7 +83,6 @@ struct State {
   ImVec2 accountAnchor;
   Song menuSong;
   Album menuAlbum;
-  bool loggedIn = false;
   char loginUser[128] = "";
   char loginPass[128] = "";
   bool loginBusy = false;   // a sign-in request is in flight
@@ -321,7 +319,7 @@ void CloseFull() {
 
 // Back to the sign-in gate. Playback stops; the email stays to prefill the form.
 void LogOut() {
-  if (g.app->player.ShowPlaying()) g.app->player.Pause();
+  async::Spawn([]() -> Task<void> { co_await g.app->SignOut(); });
   CloseFull();
   g.queueOpen = g.lyricsOpen = false;
   g.route = {};
@@ -330,7 +328,6 @@ void LogOut() {
   g.loginError.clear();
   memset(g.loginPass, 0, sizeof g.loginPass);
   g.loginFocusUser = true;
-  g.loggedIn = false;
 }
 
 const char* QueueMode() {
@@ -696,37 +693,14 @@ void SubmitLogin() {
     g.loginError = "Enter both your email and your password.";
     return;
   }
-  const std::string anonKey = net::SupabaseAnonKey();
-  if (anonKey.empty()) {
-    g.loginError = "Sign-in isn't configured in this build.";
-    return;
-  }
   g.loginBusy = true;
   g.loginError.clear();
-  const std::string body = "{\"email\":" + json::Quote(g.loginUser) + ",\"password\":" + json::Quote(g.loginPass) + "}";
-  net::Post(net::SupabaseUrl() + "/auth/v1/token?grant_type=password", body, [](net::Response& r) {
+  async::Spawn([]() -> Task<void> {
+    const auto answer = co_await g.app->account.SignIn(g.loginUser, g.loginPass);
     g.loginBusy = false;
-    if (r.status == 200) {
-      g.loggedIn = true;
-      g.app->settings.email = g.loginUser;
-      SaveSettings(g.app->settings);
-      memset(g.loginPass, 0, sizeof g.loginPass);
-      return;
-    }
-    bool ok = false;
-    const json::Value root = json::Value::Parse(r.body, &ok);
-    // GoTrue reports errors as {error_code, msg} (newer) or {error, error_description} (older).
-    const std::string code = ok ? root["error_code"].Str() : "";
-    const std::string legacy = ok ? root["error"].Str() : "";
-    std::string message = ok ? root["msg"].Str() : "";
-    if (message.empty() && ok) message = root["error_description"].Str();
-    g.loginError = r.status == 0 ? "Couldn't reach som. Check your connection and try again."
-                 : code == "invalid_credentials" || legacy == "invalid_grant" ? "Invalid email or password."
-                 : code == "email_not_confirmed" ? "Confirm your email address, then sign in."
-                 : r.status == 429 ? "Too many sign-in attempts. Wait a moment and try again."
-                 : !message.empty() ? message
-                 : "Sign-in is unavailable right now. Try again.";
-  }, anonKey);
+    if (!answer) g.loginError = answer.Error().Message();
+    else SecureZeroMemory(g.loginPass, sizeof g.loginPass);
+  });
 }
 
 void LoginScreen(ImDrawList* dl, const Fonts& f, ImVec2 min, ImVec2 max) {
@@ -773,9 +747,12 @@ void LoginScreen(ImDrawList* dl, const Fonts& f, ImVec2 min, ImVec2 max) {
         (g.loginBusy ? ImGuiInputTextFlags_ReadOnly : 0) | ImGuiInputTextFlags_Password, g.loginActivePass, false);
 
   float errorH = 0;
-  if (!g.loginError.empty()) {
-    dl->AddText(f.meta, Fs(f.meta), {x + S(4), y - S(4)}, col::kDanger, g.loginError.c_str(), nullptr, cw - S(8));
-    errorH = f.meta->CalcTextSizeA(Fs(f.meta), FLT_MAX, cw - S(8), g.loginError.c_str()).y;
+  const Account& account = g.app->account;
+  const std::string message = account.GetState() == Account::State::Unconfigured ? AccountError{AccountError::Kind::NotConfigured}.Message()
+                              : g.loginError.empty() ? account.Notice() : g.loginError;
+  if (!message.empty()) {
+    dl->AddText(f.meta, Fs(f.meta), {x + S(4), y - S(4)}, col::kDanger, message.c_str(), nullptr, cw - S(8));
+    errorH = f.meta->CalcTextSizeA(Fs(f.meta), FLT_MAX, cw - S(8), message.c_str()).y;
   }
   y += std::max(S(24), errorH + S(10));
 
@@ -2978,7 +2955,7 @@ void AppFrame(const Fonts& f, float dpi) {
   ImGui::PopStyleVar();
   ImDrawList* dl = ImGui::GetWindowDrawList();
 
-  if (!g.loggedIn) {
+  if (!g.app->account.User()) {
     LoginScreen(dl, f, {0, 0}, {W, H});
     g.chrome.caption = {0, 0, (LONG)W, (LONG)fr.top};
     WindowControls(dl, W, S(34));

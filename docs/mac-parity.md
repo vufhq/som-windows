@@ -52,6 +52,17 @@ at commit `1acd3a1` (branch `fix/mac-full-player`).
 | Daily picks | `Services/ServerIndex.swift` | `src/random.h` | done: the same picks as the Mac for the same day and songs | `server_index` tests |
 | Covers from the server | `Services/ServerArtwork.swift` | `src/artwork.*`, `src/picture.*` | done: in memory only | `music_server`, `picture` tests |
 
+## Account and playlists
+
+| Feature | Swift source | Here | Status | Checked by |
+| --- | --- | --- | --- | --- |
+| Signing in and out, staying signed in, refreshing quietly, errors in words | `Services/Account.swift` | `src/account.*` | done | `account` tests with made-up answers; signed in, relaunched and signed out in the app against `som_fake_server`. The real service was not contacted |
+| Creating an account with an invite code | `Services/Account.swift` | `src/account.*` | done | `account` tests |
+| Playlists: creating, renaming, deleting, adding, removing, reordering, offline changes sent later | `Services/Playlists.swift` | `src/playlist_store.*` | done | `playlists` tests with a pretend service |
+| Each account's playlists kept apart (`accounts\<id>\playlists.json`) | `AppModel.swift` | `src/app_model.*` | done, in the Mac's format | `app` tests over HTTP to a fake service on this PC |
+| The project and key the build signs in to | `Config/Supabase.xcconfig` | `config/supabase.conf` | done: the same two lines, never committed; anything but a publishable key is left out | built with and without it |
+| "This build of som isn't connected to an account service." | `Services/Account.swift` | `src/account.*` | different: names `config/supabase.conf` | seen in the app |
+
 ## Playback
 
 | Feature | Swift source | Here | Status | Checked by |
