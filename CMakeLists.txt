@@ -23,6 +23,7 @@ endif()
 add_library(som_core STATIC
   src/async.cpp
   src/catalog.cpp
+  src/dates.cpp
   src/files.cpp
   src/format.cpp
   src/genre.cpp
@@ -31,16 +32,19 @@ add_library(som_core STATIC
   src/library.cpp
   src/lyrics.cpp
   src/model.cpp
+  src/music_server.cpp
   src/net.cpp
+  src/picture.cpp
   src/playlist.cpp
   src/secrets.cpp
+  src/server_index.cpp
   src/server_music.cpp
   src/settings.cpp
   src/text.cpp
   src/update.cpp
 )
 target_include_directories(som_core PUBLIC src)
-target_link_libraries(som_core PUBLIC winhttp iphlpapi crypt32 bcrypt icu shell32 ole32 advapi32)
+target_link_libraries(som_core PUBLIC winhttp ws2_32 iphlpapi crypt32 bcrypt icu shell32 ole32 advapi32 windowscodecs)
 
 add_library(imgui STATIC
   ${IMGUI_DIR}/imgui.cpp
@@ -63,7 +67,7 @@ add_executable(som WIN32
 )
 target_include_directories(som PRIVATE ${WEBVIEW2_DIR}/include)
 target_link_libraries(som PRIVATE som_core imgui
-  d3d11 dxgi d3dcompiler dwmapi shlwapi version windowscodecs
+  d3d11 dxgi d3dcompiler dwmapi shlwapi version
   ${WEBVIEW2_DIR}/lib/WebView2LoaderStatic.lib)
 
 # The app loads its player page and fonts from beside the executable.

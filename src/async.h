@@ -156,6 +156,25 @@ Task<void> Sleep(double seconds);
 // Lets everything already queued go first.
 Task<void> NextTurn();
 
+// Runs `fn` on one of Windows' own background threads, for work that would hold up the interface.
+void InBackground(std::function<void()> fn);
+// The same, with what it returned.
+template <class F> auto OnWorker(F fn) -> Task<std::invoke_result_t<F&>> {
+  using T = std::invoke_result_t<F&>;
+  Promise<T> done;
+  InBackground([fn = std::make_shared<F>(std::move(fn)), done] {
+    if constexpr (std::is_void_v<T>) {
+      (*fn)();
+      Post([done] { done.Resolve(); });
+    } else {
+      // Boxed, since a queued function has to be copyable.
+      auto value = std::make_shared<T>((*fn)());
+      Post([done, value] { done.Resolve(std::move(*value)); });
+    }
+  });
+  return done.GetTask();
+}
+
 // Starts `fn`, a function returning a Task, on the queue's next turn: Swift's `Task { … }`. The
 // function object is kept alive until it is done, so a lambda may capture what it needs.
 template <class F> auto Spawn(F fn) -> std::invoke_result_t<F&> {

@@ -2,8 +2,8 @@
 # server or an account. som_tests <group> [name] runs one group, or one test, by hand.
 add_executable(som_tests
   test_main.cpp fake_http.cpp
-  async_tests.cpp catalog_tests.cpp json_tests.cpp library_tests.cpp lyrics_tests.cpp net_tests.cpp
-  playlist_tests.cpp secrets_tests.cpp text_tests.cpp update_tests.cpp)
+  async_tests.cpp catalog_tests.cpp json_tests.cpp library_tests.cpp lyrics_tests.cpp music_server_tests.cpp net_tests.cpp picture_tests.cpp
+  playlist_tests.cpp secrets_tests.cpp server_index_tests.cpp text_tests.cpp update_tests.cpp)
 target_include_directories(som_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(som_tests PRIVATE som_core ws2_32)
 
@@ -17,7 +17,7 @@ function(som_test name)
 endfunction()
 
 # One CTest entry per group, so they run side by side.
-foreach(group json async secrets files net net_time net_total text library settings lyrics format playlist_order catalog update)
+foreach(group json async secrets files net net_time net_total text library settings lyrics format playlist_order catalog update music_server server_index picture)
   som_test(${group} som_tests ${group})
 endforeach()
 

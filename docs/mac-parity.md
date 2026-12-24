@@ -38,6 +38,20 @@ at commit `1acd3a1` (branch `fix/mac-full-player`).
 | Lyrics from LRCLIB | `Services/Lyrics.swift` | `src/lyrics.*` | done | `lyrics` tests with made-up answers |
 | Cover sizes and fade | `Services/Artwork.swift` | `src/artwork.*` | different: asks for the size the screen needs at its scaling, where the Mac always asks for three times the points | |
 
+## The music server
+
+| Feature | Swift source | Here | Status | Checked by |
+| --- | --- | --- | --- | --- |
+| Home and away addresses, choosing between them, failover | `Services/MusicServer.swift` | `src/music_server.*` | done | `music_server` tests with a server in memory |
+| Matching a catalog song to a server song | `Services/MusicServer.swift` | `src/music_server.*` | done | `music_server` tests |
+| Plain `http://` only for private addresses | `Services/MusicServer.swift` | `src/music_server.*` | different: also refuses addresses Windows would read as public although they don't look it (`http://010.8.8.8`, `http://134744072`) | `music_server` tests |
+| "Local Network access is off" | `Services/MusicServer.swift` | `src/music_server.*`, `src/net.*` | different: Windows has no such permission, so it's shown when Windows Firewall refuses the connection, in Windows' words | `music_server` tests; a real firewall rule wasn't tried |
+| Testing the connection in Settings | `Services/MusicServer.swift` | `src/music_server.*` | done | `music_server` tests |
+| The server's song list, albums, artists, genres, decades | `Services/ServerIndex.swift` | `src/server_index.*` | done | `server_index` tests, one with 50,000 songs |
+| The list kept between launches (`server-songs.json`) | `Services/ServerIndex.swift` | `src/server_index.*` | done, in the Mac's format | `server_index` tests |
+| Daily picks | `Services/ServerIndex.swift` | `src/random.h` | done: the same picks as the Mac for the same day and songs | `server_index` tests |
+| Covers from the server | `Services/ServerArtwork.swift` | `src/artwork.*`, `src/picture.*` | done: in memory only | `music_server`, `picture` tests |
+
 ## Windows only
 
 | Feature | Here | Checked by |

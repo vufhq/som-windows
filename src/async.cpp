@@ -1,4 +1,5 @@
 #include "async.h"
+#include <windows.h>
 #include <algorithm>
 #include <chrono>
 #include <deque>
@@ -105,6 +106,15 @@ Task<void> Sleep(double seconds) {
   Promise<void> done;
   After(seconds, [done] { done.Resolve(); });
   return done.GetTask();
+}
+
+void InBackground(std::function<void()> fn) {
+  auto* boxed = new std::function<void()>(std::move(fn));
+  const auto run = [](PTP_CALLBACK_INSTANCE, void* context) {
+    std::unique_ptr<std::function<void()>> work(static_cast<std::function<void()>*>(context));
+    (*work)();
+  };
+  if (!TrySubmitThreadpoolCallback(run, boxed, nullptr)) run(nullptr, boxed); // out of memory: at least it's done
 }
 
 Task<void> NextTurn() {

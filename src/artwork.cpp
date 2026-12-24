@@ -1,15 +1,15 @@
 #include "artwork.h"
 #include <d3d11.h>
-#include <wincodec.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <iterator>
 #include <unordered_map>
 #include <vector>
 #include "motion.h"
 #include "net.h"
+#include "picture.h"
+#include "server_music.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -18,117 +18,99 @@ namespace {
 
 struct Entry {
   enum class State { Loading, Ready, Failed } state = State::Loading;
-  ID3D11ShaderResourceView* srv = nullptr;
+  ComPtr<ID3D11ShaderResourceView> srv;
   double readyAt = 0;
   int lastUsed = 0;
+  uint64_t request = 0; // which Load this is waiting for
+  bool server = false;
 };
 
 constexpr int kTiers[] = {100, 200, 300, 400, 600, 1000}; // the sizes iTunes is asked for
 constexpr int kTierCount = (int)std::size(kTiers);
-constexpr size_t kMaxTextures = 320;
+// How many are kept, besides those on screen.
+constexpr size_t kMaxWeb = 320, kMaxServer = 500;
 constexpr double kFadeSeconds = 0.25;
 
 ID3D11Device* g_device = nullptr;
 std::unordered_map<std::string, Entry> g_cache;
+Covers g_covers;
+uint64_t g_requests = 0;
 int g_frame = 0;
 bool g_animating = false;
 
-// Worker thread: JPEG/PNG bytes -> straight RGBA, prefixed with width and height.
-void Decode(net::Response& r) {
-  if (r.status != 200 || r.body.empty()) { r.body.clear(); return; }
-  std::string pixels;
-  {
-    ComPtr<IWICImagingFactory> factory;
-    ComPtr<IWICStream> stream;
-    ComPtr<IWICBitmapDecoder> decoder;
-    ComPtr<IWICBitmapFrameDecode> frame;
-    ComPtr<IWICFormatConverter> converter;
-    UINT w = 0, h = 0;
-    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) ||
-        FAILED(factory->CreateStream(&stream)) ||
-        FAILED(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(r.body.data()), (DWORD)r.body.size())) ||
-        FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder)) ||
-        FAILED(decoder->GetFrame(0, &frame)) ||
-        FAILED(factory->CreateFormatConverter(&converter)) ||
-        FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) ||
-        FAILED(converter->GetSize(&w, &h)) || w == 0 || h == 0 || w > 2048 || h > 2048) {
-      r.body.clear();
-      return;
-    }
-    pixels.assign(8 + (size_t)w * h * 4, '\0');
-    std::memcpy(pixels.data(), &w, 4);
-    std::memcpy(pixels.data() + 4, &h, 4);
-    if (FAILED(converter->CopyPixels(nullptr, w * 4, w * h * 4, reinterpret_cast<BYTE*>(pixels.data() + 8)))) {
-      r.body.clear();
-      return;
-    }
-  }
-  r.body = std::move(pixels);
-}
-
-bool Upload(Entry& e, const std::string& data) {
-  if (!g_device || data.size() < 8) return false;
-  UINT w, h;
-  std::memcpy(&w, data.data(), 4);
-  std::memcpy(&h, data.data() + 4, 4);
-  if (data.size() != 8 + (size_t)w * h * 4) return false;
+bool Upload(Entry& e, const Picture& picture) {
+  if (!g_device) return false;
   D3D11_TEXTURE2D_DESC desc{};
-  desc.Width = w;
-  desc.Height = h;
+  desc.Width = (UINT)picture.width;
+  desc.Height = (UINT)picture.height;
   desc.MipLevels = 1;
   desc.ArraySize = 1;
   desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
   desc.SampleDesc.Count = 1;
   desc.Usage = D3D11_USAGE_IMMUTABLE;
   desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-  D3D11_SUBRESOURCE_DATA init{data.data() + 8, w * 4, 0};
-  ID3D11Texture2D* texture = nullptr;
+  const D3D11_SUBRESOURCE_DATA init{picture.rgba.data(), (UINT)picture.width * 4, 0};
+  ComPtr<ID3D11Texture2D> texture;
   if (FAILED(g_device->CreateTexture2D(&desc, &init, &texture))) return false;
-  const HRESULT hr = g_device->CreateShaderResourceView(texture, nullptr, &e.srv);
-  texture->Release();
-  return SUCCEEDED(hr);
+  return SUCCEEDED(g_device->CreateShaderResourceView(texture.Get(), nullptr, &e.srv));
 }
 
-void Request(const std::string& url) {
-  net::Get(url, [url](net::Response& r) {
-    auto it = g_cache.find(url);
-    if (it == g_cache.end()) return;
-    Entry& e = it->second;
-    if (Upload(e, r.body)) {
-      e.state = Entry::State::Ready;
-      e.readyAt = ImGui::GetTime();
-    } else {
-      e.state = Entry::State::Failed;
-    }
-  }, Decode);
+// Fetches and decodes a cover. Its entry may be gone, or be a newer one, by the time it arrives.
+Task<void> Load(std::string key, std::string base, int size, uint64_t request) {
+  std::optional<std::string> bytes;
+  if (const std::string cover = server_cover::Id(base); !cover.empty()) {
+    if (g_covers) bytes = co_await g_covers(cover, size);
+  } else {
+    net::Request r;
+    r.url = key;
+    net::Response answer = co_await net::Fetch(net::Client::General, std::move(r));
+    if (answer.status == 200) bytes = std::move(answer.body);
+  }
+  std::optional<Picture> picture;
+  if (bytes) picture = co_await async::OnWorker([bytes = std::move(*bytes)] { return Picture::Decode(bytes, kTiers[kTierCount - 1]); });
+  const auto it = g_cache.find(key);
+  if (it == g_cache.end() || it->second.request != request) co_return;
+  Entry& e = it->second;
+  e.state = picture && Upload(e, *picture) ? Entry::State::Ready : Entry::State::Failed;
+  e.readyAt = ImGui::GetTime();
 }
 
-ImTextureID Texture(const Entry& e) { return (ImTextureID)(intptr_t)e.srv; }
+// What a cover is remembered by: its address, or for one from the server its size and ID.
+std::string Key(const std::string& base, int size) {
+  return server_cover::Id(base).empty() ? Url(base, size) : std::to_string(size) + "/" + base;
+}
+
+ImTextureID Texture(const Entry& e) { return (ImTextureID)(intptr_t)e.srv.Get(); }
 
 } // namespace
 
 void Init(ID3D11Device* device) { g_device = device; }
 
+void SetCovers(Covers covers) { g_covers = std::move(covers); }
+
+void ForgetCovers() {
+  std::erase_if(g_cache, [](const auto& item) { return item.second.server; });
+}
+
 void BeginFrame() {
   ++g_frame;
   g_animating = false;
-  if (g_cache.size() <= kMaxTextures) return;
-  // Drop the least recently drawn textures that are not on screen.
-  std::vector<std::pair<int, std::string>> old;
-  for (auto& [url, e] : g_cache)
-    if (e.state != Entry::State::Loading && e.lastUsed < g_frame - 2) old.emplace_back(e.lastUsed, url);
-  std::sort(old.begin(), old.end());
-  for (size_t i = 0; i < old.size() && g_cache.size() > kMaxTextures * 3 / 4; ++i) {
-    auto it = g_cache.find(old[i].second);
-    if (it->second.srv) it->second.srv->Release();
-    g_cache.erase(it);
+  // Drop the least recently drawn that are not on screen.
+  for (const bool server : {false, true}) {
+    const size_t most = server ? kMaxServer : kMaxWeb;
+    size_t kept = std::count_if(g_cache.begin(), g_cache.end(), [&](const auto& item) { return item.second.server == server; });
+    if (kept <= most) continue;
+    std::vector<std::pair<int, std::string>> old;
+    for (const auto& [key, e] : g_cache)
+      if (e.server == server && e.state != Entry::State::Loading && e.lastUsed < g_frame - 2) old.emplace_back(e.lastUsed, key);
+    std::sort(old.begin(), old.end());
+    for (size_t i = 0; i < old.size() && kept > most * 3 / 4; ++i, --kept) g_cache.erase(old[i].second);
   }
 }
 
 void Shutdown() {
-  for (auto& [url, e] : g_cache)
-    if (e.srv) e.srv->Release();
   g_cache.clear();
+  g_covers = nullptr;
   g_device = nullptr;
 }
 
@@ -156,13 +138,21 @@ ImTextureID Get(const std::string& base, float px, float* fade) {
   if (fade) *fade = 1.0f;
   if (base.empty() || !g_device) return 0;
   const int size = PixelSize(px);
-  const std::string url = Url(base, size);
-  auto [it, inserted] = g_cache.try_emplace(url);
+  const std::string key = Key(base, size);
+  auto [it, inserted] = g_cache.try_emplace(key);
   Entry& e = it->second;
+  // One that didn't arrive is asked for again when it comes back into view.
+  const bool again = e.state == Entry::State::Failed && e.lastUsed < g_frame - 1;
   e.lastUsed = g_frame;
-  if (inserted) Request(url);
+  if (inserted || again) {
+    e.state = Entry::State::Loading;
+    e.server = !server_cover::Id(base).empty();
+    e.request = ++g_requests;
+    Load(key, base, size, e.request);
+  }
   if (e.state == Entry::State::Ready) {
-    const float f = motion::EaseOut((float)((ImGui::GetTime() - e.readyAt) / kFadeSeconds));
+    // A cover from the server appears at once; one from the web fades in.
+    const float f = e.server ? 1.0f : motion::EaseOut((float)((ImGui::GetTime() - e.readyAt) / kFadeSeconds));
     if (f < 1.0f) g_animating = true;
     if (fade) *fade = f;
     return Texture(e);
@@ -170,7 +160,7 @@ ImTextureID Get(const std::string& base, float px, float* fade) {
   // Until it arrives, any other size of the same artwork will do.
   for (int i = kTierCount - 1; i >= 0; --i) {
     if (kTiers[i] == size) continue;
-    auto alt = g_cache.find(Url(base, kTiers[i]));
+    auto alt = g_cache.find(Key(base, kTiers[i]));
     if (alt != g_cache.end() && alt->second.state == Entry::State::Ready) {
       alt->second.lastUsed = g_frame;
       return Texture(alt->second);

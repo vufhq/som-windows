@@ -19,6 +19,7 @@ enum class Error {
   Offline,       // this PC has no network
   CannotResolve, // no such host
   CannotConnect,
+  Blocked,       // Windows Firewall or another security program won't let som connect
   ConnectionLost,
   Secure,        // TLS: the certificate or the handshake
   BadUrl,

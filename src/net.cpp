@@ -1,4 +1,6 @@
 #include "net.h"
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <iphlpapi.h>
 #include <objbase.h>
@@ -133,25 +135,44 @@ void CloseHandles(HINTERNET handle, HINTERNET connection) {
   if (connection) WinHttpCloseHandle(connection);
 }
 
-// Hands the outcome over, once. Never called with the transfer locked. A request that found no network
-// may instead be put aside until there is one, unless it is `final`.
-void Finish(const TransferPtr& t, Error error, bool final = false) {
-  HINTERNET handle = nullptr, connection = nullptr;
-  bool park = false;
-  {
-    std::lock_guard lock(t->mutex);
-    if (t->finished) return;
-    if (NeedsConnection(error) && !HasNetwork()) {
-      error = Error::Offline;
-      park = !final && !t->sink && PolicyFor(t->client).waits;
+// Whether a connection there is refused by this PC rather than by the other end, which WinHTTP can't
+// say: a firewall's answer comes at once and has a code of its own.
+bool BlockedHere(const std::string& url) {
+  const std::wstring wide = Widen(url);
+  URL_COMPONENTS parts{sizeof parts};
+  parts.dwHostNameLength = (DWORD)-1;
+  if (!WinHttpCrackUrl(wide.c_str(), (DWORD)wide.size(), 0, &parts) || !parts.lpszHostName) return false;
+  std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
+  if (host.size() > 2 && host.front() == L'[') host = host.substr(1, host.size() - 2);
+  WSADATA data;
+  if (WSAStartup(MAKEWORD(2, 2), &data)) return false;
+  bool blocked = false;
+  ADDRINFOW hints{}, *found = nullptr;
+  hints.ai_socktype = SOCK_STREAM;
+  if (GetAddrInfoW(host.c_str(), std::to_wstring(parts.nPort).c_str(), &hints, &found) == 0 && found) {
+    const SOCKET s = socket(found->ai_family, SOCK_STREAM, IPPROTO_TCP);
+    if (s != INVALID_SOCKET) {
+      u_long on = 1;
+      ioctlsocket(s, FIONBIO, &on);
+      if (connect(s, found->ai_addr, (int)found->ai_addrlen) == SOCKET_ERROR) {
+        int code = WSAGetLastError();
+        if (code == WSAEWOULDBLOCK) {
+          WSAPOLLFD poll{s, POLLWRNORM, 0};
+          int size = sizeof code;
+          if (WSAPoll(&poll, 1, 250) <= 0 || getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&code, &size)) code = 0;
+        }
+        blocked = code == WSAEACCES;
+      }
+      closesocket(s);
     }
-    handle = std::exchange(t->handle, nullptr);
-    connection = std::exchange(t->connection, nullptr);
-    if (park) { ++t->attempt; t->parked = true; }
-    else t->finished = true;
+    FreeAddrInfoW(found);
   }
-  CloseHandles(handle, connection);
-  if (park) { g_deadlines.notify_one(); return; }
+  WSACleanup();
+  return blocked;
+}
+
+// Tells whoever asked how it went.
+void Conclude(const TransferPtr& t, Error error) {
   {
     std::lock_guard lock(g_mutex);
     g_active.erase(t->id);
@@ -179,6 +200,32 @@ void Finish(const TransferPtr& t, Error error, bool final = false) {
     if (t->onWorker) t->onWorker(t->response);
     deliver();
   });
+}
+
+// Hands the outcome over, once. Never called with the transfer locked. A request that found no network
+// may instead be put aside until there is one, unless it is `final`.
+void Finish(const TransferPtr& t, Error error, bool final = false) {
+  HINTERNET handle = nullptr, connection = nullptr;
+  bool park = false;
+  {
+    std::lock_guard lock(t->mutex);
+    if (t->finished) return;
+    if (NeedsConnection(error) && !HasNetwork()) {
+      error = Error::Offline;
+      park = !final && !t->sink && PolicyFor(t->client).waits;
+    }
+    handle = std::exchange(t->handle, nullptr);
+    connection = std::exchange(t->connection, nullptr);
+    if (park) { ++t->attempt; t->parked = true; }
+    else t->finished = true;
+  }
+  CloseHandles(handle, connection);
+  if (park) { g_deadlines.notify_one(); return; }
+  if (error == Error::CannotConnect && (t->client == Client::MusicServer || t->client == Client::MusicStream)) {
+    Enqueue([t] { Conclude(t, BlockedHere(t->request.url) ? Error::Blocked : Error::CannotConnect); });
+    return;
+  }
+  Conclude(t, error);
 }
 
 void ReadHead(Transfer& t) {
