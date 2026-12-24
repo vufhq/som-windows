@@ -18,6 +18,7 @@ const S kEmail = "listener@example.com";
 
 std::unique_ptr<AppModel> Launch(const fake::AccountServer& accounts) {
   AppModel::Outside outside;
+  outside.watchNetwork = false;
   outside.speakers = [] { return std::make_unique<fake::Speakers>(std::make_shared<fake::Heard>()); };
   outside.music = [](net::Request, CancelToken) { return async::Promise<net::Response>().GetTask(); }; // never answers
   outside.project = SupabaseConfig{accounts.Url(), "sb_publishable_fake"};
@@ -113,6 +114,15 @@ TEST(app, AddingToAPlaylistSaysWhatHappened) {
   CHECK_EQ(app->GetNotice().serial, 4);
 }
 
+TEST(app, GoingAwayWhilePlaylistsAreBeingReadIsSafe) {
+  test::NewProfile();
+  fake::AccountServer accounts;
+  auto app = Launch(accounts);
+  REQUIRE(SignIn(*app)); // the first read is on its way now
+  app.reset();
+  test::Until([] { return false; }, 0.3); // its answer arrives, with more to ask for
+}
+
 TEST(app, ASessionTheServerNoLongerAcceptsEndsWithAReason) {
   test::NewProfile();
   fake::AccountServer accounts;
@@ -129,6 +139,7 @@ TEST(app, ASessionTheServerNoLongerAcceptsEndsWithAReason) {
 TEST(app, ABuildWithoutAnAccountServiceSaysSo) {
   test::NewProfile();
   AppModel::Outside outside;
+  outside.watchNetwork = false;
   outside.speakers = [] { return std::make_unique<fake::Speakers>(std::make_shared<fake::Heard>()); };
   outside.project.reset();
   AppModel app(std::move(outside));

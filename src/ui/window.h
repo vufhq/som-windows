@@ -19,6 +19,7 @@ public:
   // Where the window can be dragged by, less what does something there, as of the last frame.
   struct Grip { Box band; std::vector<Box> holes; };
   const Grip& GetGrip() const { return grip_; }
+  const Page& GetPage() const { return *pages_.back(); } // the one in front
   void Closing(); // the window is about to go: saves what there is to save
 
   Ui ui;
@@ -47,6 +48,7 @@ private:
   void UpdateNotice(const Box& box);
   void ShowPage(const Box& detail);
   void Toolbar(const Box& detail);
+  void MenuButton(float x);
   void WindowButtons(const Box& window);
   void Sheets(const Box& window);
 

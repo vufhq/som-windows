@@ -3,9 +3,8 @@
 param([string]$Makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe")
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$parent = Join-Path $env:TEMP 'opencode'
-if (-not (Test-Path -LiteralPath $parent)) { throw "Missing test parent: $parent" }
-$temp = Join-Path $parent "som-installer-tests-$PID"
+$temp = Join-Path $env:TEMP "som-installer-tests-$PID"
+if (-not (Test-Path -LiteralPath "$root\build\Release\som.exe")) { throw 'Build som first: ./build.ps1 -SkipInstaller' }
 $registryPaths = @('Software\som-installer-test', 'Software\Microsoft\Windows\CurrentVersion\Uninstall\som-installer-test')
 $views = @([Microsoft.Win32.RegistryView]::Registry32, [Microsoft.Win32.RegistryView]::Registry64)
 foreach ($view in $views) {
@@ -26,6 +25,8 @@ function Run-Setup([string]$exe, [string]$destination) {
 try {
   New-Item -ItemType Directory -Path $temp | Out-Null
   $source = Get-Content -LiteralPath "$root\installer\som.nsi" -Raw
+  # The library, playlists and preferences are never the installer's business.
+  if ($source -match '(?m)^[^;\r\n]*\$APPDATA') { throw 'The installer touches %APPDATA%' }
   $source = $source.Replace('Uninstall\som"', 'Uninstall\som-installer-test"')
   $source = $source.Replace('"Software\som"', '"Software\som-installer-test"')
   $source = $source.Replace('$LOCALAPPDATA\Programs\som', "$temp\default")
@@ -38,6 +39,10 @@ try {
   if ($LASTEXITCODE) { throw 'Legacy fixture compilation failed' }
   & $Makensis /V2 /DVERSION=0.3.0 "/DSRCDIR=$root\build\Release" "/DOUTDIR=$temp" "$temp\test.nsi"
   if ($LASTEXITCODE) { throw 'Isolated installer compilation failed' }
+
+  # What versions with the YouTube player left beside the secrets, and what som itself keeps there.
+  $kept = @('secrets\library-key', 'server-songs.json', 'cache\cover')
+  foreach ($file in $kept + 'WebView2\Default\Cookies') { $null = New-Item -ItemType File -Force -Path "$temp\cache\$file" -Value 'x' }
 
   $legacy = "$temp\legacy install"
   $current = "$temp\current install"
@@ -68,7 +73,9 @@ try {
   } finally { $hive.Dispose() }
   $process = Start-Process -FilePath "$current\uninstall.exe" -ArgumentList "/S _?=$current" -Wait -PassThru
   if ($process.ExitCode -ne 0 -or (Test-Path -LiteralPath "$current\som.exe")) { throw 'New uninstaller failed' }
-  'Installer smoke tests passed: legacy custom-path upgrade, latest payload, same-path reinstall, and uninstall.'
+  if (Test-Path -LiteralPath "$temp\cache\WebView2") { throw "The old player's folder was left behind" }
+  foreach ($file in $kept) { if (-not (Test-Path -LiteralPath "$temp\cache\$file")) { throw "An upgrade removed $file" } }
+  'Installer smoke tests passed: legacy custom-path upgrade, latest payload, same-path reinstall, what an upgrade keeps, and uninstall.'
 } finally {
   foreach ($view in $views) {
     $hive = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser, $view)

@@ -94,7 +94,7 @@ private:
   void Lyrics(Ui& ui, const Song& song, const Layout& layout, const Box& view);
   void Synced(Ui& ui, const std::vector<LyricLine>& lines, const Layout& layout, const Box& view);
 
-  bool showQueue_ = false, scrubbing_ = false;
+  bool scrubbing_ = false;
   float at_ = 0;
   int64_t song_ = 0;
   // What is behind now, and what was before it.

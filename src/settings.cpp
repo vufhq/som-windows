@@ -90,6 +90,11 @@ Settings LoadSettings() {
   s.accent = ini.Get("appearance", "accent", "white");
   s.email = ini.Get("account", "user");
   s.autoUpdate = ini.Get("update", "automatic", "1") != "0";
+  Settings::Place place;
+  if (sscanf_s(ini.Get("window", "place").c_str(), "%d,%d,%d,%d", &place.x, &place.y, &place.width, &place.height) == 4 && place.width > 0 && place.height > 0) {
+    place.maximized = ini.Get("window", "maximized") == "1";
+    s.window = place;
+  }
   return s;
 }
 
@@ -107,6 +112,12 @@ void SaveSettings(const Settings& s) {
   ini.Set("appearance", "accent", s.accent);
   ini.Set("account", "user", s.email);
   ini.Set("update", "automatic", s.autoUpdate ? "1" : "0");
+  if (s.window) {
+    char place[64];
+    snprintf(place, sizeof place, "%d,%d,%d,%d", s.window->x, s.window->y, s.window->width, s.window->height);
+    ini.Set("window", "place", place);
+    ini.Set("window", "maximized", s.window->maximized ? "1" : "0");
+  }
   if (const std::string after = ini.Text(); after != before) files::Write(path, after);
 }
 

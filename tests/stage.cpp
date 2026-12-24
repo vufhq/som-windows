@@ -117,8 +117,6 @@ Stage::Stage(Set set) : music(Sounding()), screen((int)((float)set.width * set.s
   ui::SetScale(set.scale);
   ui::SetStill(set.still);
   ui::SetAccent(look::AccentNamed("white"));
-  // Lets go of an answer that is still to come when it is over: the pictures are drawn here, not sent for.
-  artwork::Init(gpu::Device(), [](std::string url) { return Task<std::optional<std::string>>::Of(fake::CoverPicture(url.substr(0, url.rfind('/')), 100)); });
   type::Listen(&said_);
   ui::Listen(&controls_);
   Launch();
@@ -129,6 +127,7 @@ Stage::~Stage() {
   type::Listen(nullptr);
   window.reset();
   app.reset();
+  async::Reset();
   artwork::Shutdown();
   ui::Shutdown();
 }
@@ -136,12 +135,17 @@ Stage::~Stage() {
 void Stage::Launch() {
   window.reset();
   app.reset();
+  async::Reset(); // nothing that waited for the last app may carry on
+  artwork::Shutdown();
+  // The pictures are drawn here, not sent for.
+  artwork::Init(gpu::Device(), [](std::string url) { return Task<std::optional<std::string>>::Of(fake::CoverPicture(url.substr(0, url.rfind('/')), 100)); });
   AppModel::Outside outside;
   outside.speakers = fake::MakeSpeakers(heard);
   if (set_.project) outside.project = SupabaseConfig{accounts.Url(), "sb_publishable_fake"};
   else outside.project.reset();
   outside.catalog = web.Fetch();
   outside.lyrics = web.Fetch();
+  outside.watchNetwork = false;
   app = std::make_unique<AppModel>(std::move(outside));
   artwork::SetCovers([this](std::string id, int size) { return app->musicServer.CoverArt(std::move(id), size); });
   app->onServerChanged = [] { artwork::ForgetCovers(); };
@@ -149,7 +153,7 @@ void Stage::Launch() {
   host.minimize = [this] { ++minimized; };
   host.toggleMaximize = [this] { ++maximized; };
   host.close = [this] { ++closed; };
-  host.toggleFullScreen = [] {};
+  host.toggleFullScreen = [this] { async::Post([this] { window->ui.host.fullScreen ^= true; }); }; // as the window does it
   host.open = [this](const std::string& url) { opened.push_back(url); };
   window = std::make_unique<ui::Window>(*app, std::move(host));
   if (set_.signedIn && set_.project && app->account.GetState() != Account::State::SignedIn && !SignIn()) test::Fail(__FILE__, __LINE__, "couldn't sign in");

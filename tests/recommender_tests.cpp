@@ -306,6 +306,25 @@ TEST(listening, NotInterestedSurvivesARelaunchAndCanBeUndone) {
   CHECK(second.SongIds() == (std::set<int64_t>{1}));
 }
 
+TEST(listening, TheBlocklistKeepsItsIDsInStepThroughEditsAndReloads) {
+  const std::wstring file = test::NewProfile() + L"\\hidden.json";
+  const Song hidden = Track(1, 7), byArtist = Track(2, 7);
+  Blocklist blocklist(file);
+  blocklist.HideSong(hidden);
+  blocklist.HideSong(hidden);
+  blocklist.HideArtistOf(hidden);
+  CHECK_EQ(blocklist.Songs().size(), 1u);
+  CHECK(blocklist.SongIds() == (std::set<int64_t>{1}) && blocklist.ArtistIds() == (std::set<int64_t>{7}));
+  CHECK(blocklist.Blocks(hidden) && blocklist.Blocks(byArtist));
+  Blocklist restored(file);
+  CHECK(restored.SongIds() == (std::set<int64_t>{1}) && restored.ArtistIds() == (std::set<int64_t>{7}));
+  CHECK(restored.Blocks(byArtist));
+  restored.UnhideArtist(7);
+  CHECK(restored.ArtistIds().empty() && !restored.Blocks(byArtist) && restored.Blocks(hidden));
+  restored.Clear();
+  CHECK(restored.SongIds().empty() && !restored.Blocks(hidden));
+}
+
 // --- ContinuationTests
 
 TEST(recommender, TasteCountsAutoplayLessAndSkipsAgainst) {

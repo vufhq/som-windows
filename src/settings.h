@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <string>
 
 namespace som {
@@ -13,6 +14,13 @@ struct Settings {
   std::string accent = "white";   // one of theme::kAccents
   std::string email;              // of the last sign-in, to fill in the form
   bool autoUpdate = true;
+  // Where the window was when som last closed, as macOS keeps it: its corner on the screen, and its size in points.
+  struct Place {
+    int x = 0, y = 0, width = 0, height = 0;
+    bool maximized = false;
+    bool operator==(const Place&) const = default;
+  };
+  std::optional<Place> window;
 };
 
 Settings LoadSettings();

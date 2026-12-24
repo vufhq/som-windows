@@ -63,12 +63,7 @@ bool Upload(Entry& e, const Picture& picture) {
 
 // Fetches and decodes a cover. Its entry may be gone, or be a newer one, by the time it arrives.
 Task<void> Load(std::string key, std::string base, int size, uint64_t request, bool shrink) {
-  std::optional<std::string> bytes;
-  if (const std::string cover = server_cover::Id(base); !cover.empty()) {
-    if (g_covers) bytes = co_await g_covers(cover, size);
-  } else {
-    bytes = co_await g_web(Url(base, size));
-  }
+  std::optional<std::string> bytes = co_await Fetch(base, size);
   std::optional<Picture> picture;
   if (bytes) picture = co_await async::OnWorker([bytes = std::move(*bytes)] { return Picture::Decode(bytes, kTiers[kTierCount - 1]); });
   const auto it = g_cache.find(key);
@@ -126,6 +121,14 @@ void Init(ID3D11Device* device, Web web) {
 }
 
 void SetCovers(Covers covers) { g_covers = std::move(covers); }
+
+Task<std::optional<std::string>> Fetch(std::string artwork, int size) {
+  if (const std::string cover = server_cover::Id(artwork); !cover.empty()) {
+    if (!g_covers) co_return std::nullopt;
+    co_return co_await g_covers(cover, size);
+  }
+  co_return co_await g_web(Url(artwork, size));
+}
 
 void ForgetCovers() {
   std::erase_if(g_cache, [](const auto& item) { return item.second.server; });

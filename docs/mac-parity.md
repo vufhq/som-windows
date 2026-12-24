@@ -4,7 +4,7 @@ What the Mac app has, where it lives here, and how each part was checked. Ported
 at commit `1acd3a1` (branch `fix/mac-full-player`).
 
 **Status:** *done* behaves the same; *different* does the same job another way, for the reason given;
-*missing* isn't there, for the reason given (or isn't there yet, while the port is under way).
+*missing* isn't there, for the reason given.
 
 ## Foundations
 
@@ -94,6 +94,8 @@ uses Media Foundation only to decode.
 
 **Tests that don't apply.** `HeaderStreamLoaderTests` checks how AVFoundation's requests become HTTP ranges,
 which has no counterpart here; what they protect (ranges, lengths and headers) is covered by the `audio` tests.
+Every other Swift test is here under its own name or nearly (`theSmokeMovesInTheAccent…` is
+`smoke.ItMovesInTheAccent…`), in the group named after what it tests.
 
 ## Look
 
@@ -147,6 +149,10 @@ is cut short.
 | Eight accent colours | `Design/Appearance.swift` | `src/look.h`, `src/ui/settings_panel.cpp` | done | tests; app |
 | Dialogs and menus | AppKit | `src/ui/dialog.*`, `menu.*` | different: drawn by som in its own colours | tests; pictures; app |
 | Reduce Motion | `Fluid/*`, SwiftUI | `src/ui/kit.*` | done, from Windows' "Animation effects" | tests |
+| Menu bar with every shortcut | `SomMacApp.swift` (`Commands`) | `src/ui/commands.*` | different: one menu, at the left of the title bar, since a borderless window has no menu bar. The same commands and words | `ui_keys` tests; pictures |
+| Shortcuts | `SomMacApp.swift` | `src/ui/commands.*` | done, with Ctrl for ⌘ and the keys earlier Windows versions had. Two differences: opening a section, Search or Back also closes the full player, where the Mac changes the page unseen behind it; and in the full player the Lyrics and Up next shortcuts switch what is beside the cover | `ui_keys` tests; app |
+| Full screen | AppKit | `src/main.cpp`, `src/ui/window.cpp` | done, on F11. It opens the full player too when there is a song, as earlier Windows versions did | `ui_keys` tests; app |
+| The window comes back where it was | AppKit | `src/main.cpp`, `src/settings.*` | done, in `settings.ini`; in the middle of the screen when the one it was on is gone | `settings` tests; app: moved, maximised, off screen |
 | Text size at 100%, 150% and other scalings | points | `src/ui/kit.*` | done | tests; pictures; app at 150%. Moving between monitors at different scalings wasn't tried: this PC has one |
 | Screen readers | VoiceOver labels throughout | | **missing**: Dear ImGui draws pictures, and tells Narrator nothing about them. It would need a UI Automation tree of its own | |
 | Typing in joined or right-to-left scripts | AppKit | `src/ui/kit.*` | different: text *fields* are still Dear ImGui's, so Arabic or Hindi being typed is shown unjoined; once it's anywhere else it is right | `type` tests |
@@ -155,8 +161,19 @@ is cut short.
 with its smoke 5.5% and 4.1%, Explore's genre cards 2.3% and 1.3%, and nothing at all on a still page, when minimised
 or when other windows cover it.
 
+## Around the app
+
+| Feature | Swift source | Here | Status | Checked by |
+| --- | --- | --- | --- | --- |
+| Noticing a move to another network | `Services/NetworkWatch.swift` | `src/network_watch.*` | done, from Windows' IP Helper | `network_watch` tests, one asking this PC's own network. Leaving a real network while playing wasn't tried |
+| Coming back to the front chooses the server's address again | `SomMacApp.swift` | `src/main.cpp` (`WM_ACTIVATE`), `src/app_model.*` | done | `music_server` tests for what follows from it |
+| The system's media controls: song, artist, album, cover, position; play, pause, next, previous, seeking | `Player/NowPlaying.swift`, which only the iPhone app has | `src/now_playing.*`, `src/system_controls.cpp` | done, in Windows' own. To Windows the app there is `som.exe`: an app ID of its own would split the window from shortcuts already pinned to the taskbar | `now_playing` tests; app: read back what Windows holds, including the cover, and worked every button through Windows |
+| Media keys | none on the Mac | `src/main.cpp`, `src/system_controls.cpp` | Windows only. While the controls show a song the keys come from there, otherwise from `WM_APPCOMMAND`, never both | app: one press of Next moved on one song, with the window in front and minimised |
+
 ## Windows only
 
 | Feature | Here | Checked by |
 | --- | --- | --- |
 | Automatic updates | `src/update.*` | `update` tests against a fake server |
+| Installer | `installer/som.nsi` | `tests/installer_smoke.ps1`: an upgrade from an older version in a folder of its own, a reinstall and an uninstall, all under test names. Upgrades keep the library, preferences, secrets and song list, and remove the old player's `WebView2` folder |
+| Upgrading from 0.3.0 | `src/library.*`, `src/settings.*` | `library`, `settings` tests; app: a library and volume written by 0.3.0's own code were there after starting this version |

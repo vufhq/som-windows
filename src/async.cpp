@@ -12,6 +12,7 @@ namespace {
 std::mutex g_mutex;
 std::deque<std::function<void()>> g_queue;
 std::function<void()> g_waker;
+uint64_t g_era = 0;
 
 struct Timer {
   TimerId id;
@@ -27,10 +28,18 @@ double Now() {
   return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
 
-void Post(std::function<void()> fn) {
+uint64_t Era() {
+  std::lock_guard lock(g_mutex);
+  return g_era;
+}
+
+void Post(std::function<void()> fn) { Post(std::move(fn), Era()); }
+
+void Post(std::function<void()> fn, uint64_t era) {
   std::function<void()> waker;
   {
     std::lock_guard lock(g_mutex);
+    if (era != g_era) return;
     g_queue.push_back(std::move(fn));
     if (g_queue.size() == 1) waker = g_waker;
   }
@@ -80,6 +89,7 @@ void Reset() {
   {
     std::lock_guard lock(g_mutex);
     queue.swap(g_queue);
+    ++g_era;
   }
   auto timers = std::exchange(g_timers, {});
 }

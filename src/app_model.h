@@ -11,6 +11,7 @@
 #include "listening_log.h"
 #include "lyrics.h"
 #include "music_server.h"
+#include "network_watch.h"
 #include "player.h"
 #include "playlist_store.h"
 #include "server_index.h"
@@ -37,6 +38,7 @@ public:
     Account::Request account;
     Catalog::Fetch catalog;
     Lyrics::Fetch lyrics;
+    bool watchNetwork = true;
   };
   AppModel() : AppModel(Outside{}) {}
   explicit AppModel(Outside outside);
@@ -101,6 +103,7 @@ private:
   Task<void> PlayAlbumWhenLoaded(int64_t id, CancelToken cancel);
 
   std::shared_ptr<int> alive_ = std::make_shared<int>(); // for what is still queued when this goes
+  NetworkWatch networkWatch_;
   CancelToken albumPlay_;
   Notice notice_;
   async::TimerId saving_ = 0;

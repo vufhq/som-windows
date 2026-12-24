@@ -22,6 +22,9 @@ namespace som::async {
 
 // Runs `fn` on the UI thread, in order. Safe from any thread.
 void Post(std::function<void()> fn);
+// The same for an answer to something asked in `era`: it is dropped if Reset() has been called since.
+uint64_t Era();
+void Post(std::function<void()> fn, uint64_t era);
 // Called, from whichever thread posted, when there is something for the UI thread to do.
 void SetWaker(std::function<void()> waker);
 
@@ -33,7 +36,8 @@ void CancelTimer(TimerId id);
 bool RunReady();
 // Until the next timer; negative when there is none.
 double SecondsUntilNextTimer();
-// Drops everything queued without running it: between tests, and as the app closes.
+// Drops everything queued without running it, and answers from the network and the background that are still to
+// come. For the tests, where one app follows another: whoever waited for them has gone.
 void Reset();
 // Seconds on a clock that only goes forward.
 double Now();
@@ -162,14 +166,14 @@ void InBackground(std::function<void()> fn);
 template <class F> auto OnWorker(F fn) -> Task<std::invoke_result_t<F&>> {
   using T = std::invoke_result_t<F&>;
   Promise<T> done;
-  InBackground([fn = std::make_shared<F>(std::move(fn)), done] {
+  InBackground([fn = std::make_shared<F>(std::move(fn)), done, era = Era()] {
     if constexpr (std::is_void_v<T>) {
       (*fn)();
-      Post([done] { done.Resolve(); });
+      Post([done] { done.Resolve(); }, era);
     } else {
       // Boxed, since a queued function has to be copyable.
       auto value = std::make_shared<T>((*fn)());
-      Post([done, value] { done.Resolve(std::move(*value)); });
+      Post([done, value] { done.Resolve(std::move(*value)); }, era);
     }
   });
   return done.GetTask();

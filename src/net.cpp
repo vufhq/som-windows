@@ -51,6 +51,7 @@ struct Transfer {
   Client client = Client::General;
   Request request;
   Callback done, onWorker;
+  uint64_t era = async::Era();
   std::shared_ptr<Sink> sink;
 
   std::recursive_mutex mutex; // WinHTTP may call back on the thread that called it
@@ -202,7 +203,7 @@ void Conclude(const TransferPtr& t, Error error) {
   if (error != Error::None) { r.status = 0; r.body.clear(); r.headers.clear(); }
   const bool store = error == Error::None && !t->cacheKey.empty();
   const auto deliver = [t] {
-    if (t->done) async::Post([t] { t->done(t->response); });
+    if (t->done) async::Post([t] { t->done(t->response); }, t->era);
   };
   if (!store && !t->onWorker) { deliver(); return; }
   Enqueue([t, store, deliver] {

@@ -136,6 +136,20 @@ TEST(settings, SurviveARestart) {
 }
 
 // What 0.3.0 left behind: the volume must survive, and nothing it wrote is thrown away.
+TEST(settings, RememberWhereTheWindowWas) {
+  test::NewProfile();
+  CHECK(!LoadSettings().window);
+  Settings s;
+  s.window = Settings::Place{-1200, 40, 1024, 700, true}; // on a screen to the left
+  SaveSettings(s);
+  CHECK(LoadSettings().window == s.window);
+  const auto path = files::Roaming() + L"\\settings.ini";
+  for (const char* bad : {"", "1,2", "a,b,c,d", "10,10,0,500", "10,10,900,-5"}) {
+    files::Write(path, "[window]\r\nplace=" + std::string(bad) + "\r\n");
+    CHECK(!LoadSettings().window);
+  }
+}
+
 TEST(settings, KeepAnOlderVersionsFile) {
   test::NewProfile();
   const auto path = files::Roaming() + L"\\settings.ini";

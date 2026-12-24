@@ -6,7 +6,9 @@
 #include <shellapi.h>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "imgui.h"
@@ -17,6 +19,7 @@
 #include "async.h"
 #include "gpu.h"
 #include "net.h"
+#include "now_playing.h"
 #include "type.h"
 #include "ui/window.h"
 #include "update.h"
@@ -43,6 +46,8 @@ SIZE g_resize{};
 
 std::unique_ptr<som::AppModel> g_app;
 std::unique_ptr<ui::Window> g_window;
+std::unique_ptr<som::SystemControls> g_controls; // Windows' media controls
+std::unique_ptr<som::NowPlaying> g_nowPlaying;
 float g_dpi = 1;
 bool g_frameDue = true;   // something happened: draw it now
 bool g_fullScreen = false; // over the whole monitor, without an edge
@@ -147,6 +152,27 @@ void ReadMotionSetting() {
   g_frameDue = true;
 }
 
+// Where the window is, or goes back to from being maximized, minimized or full screen.
+std::optional<som::Settings::Place> PlaceOf(HWND hwnd) {
+  WINDOWPLACEMENT placement{sizeof placement};
+  if (g_fullScreen) placement = g_placement;
+  else if (!GetWindowPlacement(hwnd, &placement)) return std::nullopt;
+  RECT r = placement.rcNormalPosition;
+  // It is measured from the corner of what the taskbar leaves free.
+  MONITORINFO monitor{sizeof monitor};
+  if (GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &monitor)) OffsetRect(&r, monitor.rcWork.left - monitor.rcMonitor.left, monitor.rcWork.top - monitor.rcMonitor.top);
+  const bool maximized = placement.showCmd == SW_SHOWMAXIMIZED || (placement.showCmd == SW_SHOWMINIMIZED && (placement.flags & WPF_RESTORETOMAXIMIZED));
+  return som::Settings::Place{r.left, r.top, (int)std::lround((r.right - r.left) / g_dpi), (int)std::lround((r.bottom - r.top) / g_dpi), maximized};
+}
+
+// Saves what isn't saved as it changes.
+void Closing(HWND hwnd) {
+  if (!g_window) return;
+  if (const auto place = PlaceOf(hwnd)) g_app->settings.window = place;
+  g_window->Closing();
+}
+
+// The keyboard's media keys, when they come to the window. Windows' media controls get them otherwise.
 void OnMediaKey(int command) {
   som::Player& player = g_app->player;
   switch (command) {
@@ -201,7 +227,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       g_frameDue = true;
       break;
     case WM_APPCOMMAND:
-      if (!g_app || !IsMediaKey(GET_APPCOMMAND_LPARAM(lParam))) break;
+      // A song shown in Windows' media controls gets the key from there: passed on, it comes back once.
+      if (!g_app || !IsMediaKey(GET_APPCOMMAND_LPARAM(lParam)) || (g_nowPlaying && g_nowPlaying->Showing())) break;
       OnMediaKey(GET_APPCOMMAND_LPARAM(lParam));
       g_frameDue = true;
       return TRUE;
@@ -223,9 +250,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       if ((wParam & 0xfff0) == SC_KEYMENU) return 0; // no Alt menu beep
       break;
     case WM_CLOSE:
-      if (g_window) g_window->Closing();
+      Closing(hwnd);
       som::update::RunPendingInstaller();
       DestroyWindow(hwnd);
+      return 0;
+    case WM_ENDSESSION: // Windows is shutting down, and ends som after this
+      if (wParam) Closing(hwnd);
       return 0;
     case WM_DESTROY:
       PostQuitMessage(0);
@@ -308,6 +338,7 @@ void Run(HWND hwnd) {
     }
     if (som::async::RunReady()) g_frameDue = true;
     som::update::Tick();
+    if (g_nowPlaying) g_nowPlaying->Update(); // minimized or covered too
     if (IsIconic(hwnd)) { Rest(-1); continue; }
 
     const double next = ui::NextFrameIn(), waited = since(lastFrame);
@@ -327,19 +358,33 @@ void Run(HWND hwnd) {
   }
 }
 
-// In the middle of the monitor the pointer is on, at the Mac's default size.
-HWND Open(HINSTANCE instance) {
+// Where it was last time. The first time, or when that screen is gone: in the middle of the one the pointer is on,
+// at the Mac's default size.
+HWND Open(HINSTANCE instance, const std::optional<som::Settings::Place>& last) {
   POINT cursor;
   GetCursorPos(&cursor);
+  HMONITOR screen = nullptr;
+  if (last) {
+    const RECT before{last->x, last->y, last->x + last->width, last->y + last->height};
+    screen = MonitorFromRect(&before, MONITOR_DEFAULTTONULL);
+  }
+  const bool again = screen != nullptr;
   MONITORINFO monitor{sizeof monitor};
-  GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY), &monitor);
+  GetMonitorInfoW(again ? screen : MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY), &monitor);
   const RECT& work = monitor.rcWork;
   HWND hwnd = CreateWindowExW(0, kClassName, L"som", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, work.left, work.top, 100, 100, nullptr, nullptr, instance, nullptr);
   if (!hwnd) return nullptr;
   g_dpi = DpiOf(hwnd) / 96.0f;
   ApplyWindowTheme(hwnd);
-  const int width = std::min((int)(kWidth * g_dpi), (int)(work.right - work.left)), height = std::min((int)(kHeight * g_dpi), (int)(work.bottom - work.top));
-  SetWindowPos(hwnd, nullptr, (work.left + work.right - width) / 2, (work.top + work.bottom - height) / 2, width, height, SWP_FRAMECHANGED | SWP_NOZORDER);
+  const auto pixels = [](int points) { return (int)std::lround(points * g_dpi); };
+  const int width = std::min(pixels(again ? std::max(last->width, kMinWidth) : kWidth), (int)(work.right - work.left));
+  const int height = std::min(pixels(again ? std::max(last->height, kMinHeight) : kHeight), (int)(work.bottom - work.top));
+  int x = (work.left + work.right - width) / 2, y = (work.top + work.bottom - height) / 2;
+  if (again) { // never with its title bar out of reach
+    x = std::clamp(last->x, (int)work.left - width + pixels(200), (int)work.right - pixels(200));
+    y = std::clamp(last->y, (int)work.top, (int)work.bottom - pixels(52));
+  }
+  SetWindowPos(hwnd, nullptr, x, y, width, height, SWP_FRAMECHANGED | SWP_NOZORDER);
   return hwnd;
 }
 
@@ -370,7 +415,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
   wc.hbrBackground = CreateSolidBrush(ToColorRef(som::look::kBg)); // no white flash before the first frame
   wc.lpszClassName = kClassName;
   RegisterClassExW(&wc);
-  HWND hwnd = Open(instance);
+  const std::optional<som::Settings::Place> last = som::LoadSettings().window;
+  HWND hwnd = Open(instance, last);
   if (!hwnd || !MakeDevice(hwnd)) {
     MessageBoxW(hwnd, L"som needs DirectX 11 graphics to run.", L"som", MB_ICONERROR);
     return 1;
@@ -405,14 +451,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
   host.toggleFullScreen = [hwnd] { som::async::Post([hwnd] { ToggleFullScreen(hwnd); }); };
   host.open = [](const std::string& url) { ShellExecuteW(nullptr, L"open", som::Widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
   g_window = std::make_unique<ui::Window>(*g_app, std::move(host));
+  g_controls = som::MakeSystemControls(hwnd);
+  if (g_controls) g_nowPlaying = std::make_unique<som::NowPlaying>(g_app->player, *g_controls, som::artwork::Fetch);
   const HPOWERNOTIFY power = RegisterPowerSettingNotification(hwnd, &GUID_POWER_SAVING_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
 
-  ShowWindow(hwnd, showCommand == SW_SHOWMINIMIZED ? SW_SHOWMINIMIZED : SW_SHOWNORMAL);
+  ShowWindow(hwnd, showCommand == SW_SHOWMINIMIZED ? SW_SHOWMINIMIZED : last && last->maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
   UpdateWindow(hwnd);
   Run(hwnd);
 
   if (power) UnregisterPowerSettingNotification(power);
   som::async::SetWaker({});
+  g_nowPlaying.reset();
+  g_controls.reset();
   g_window.reset();
   g_app.reset();
   som::net::Shutdown();

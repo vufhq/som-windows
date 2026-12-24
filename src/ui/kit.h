@@ -188,7 +188,7 @@ struct FieldLook {
   float size = 15;
   bool right = false;
 };
-struct FieldTouch { bool changed = false, submitted = false, active = false; };
+struct FieldTouch { bool changed = false, submitted = false, active = false, escaped = false; }; // `escaped`: left with Esc
 FieldTouch Field(const char* id, const Box& box, std::string& value, const FieldLook& look = {});
 // Once ImGui's context is made, with the folder Inter is in; and before it goes.
 void Init(const std::wstring& fonts);

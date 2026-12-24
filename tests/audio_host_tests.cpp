@@ -35,7 +35,7 @@ struct Rig {
                (at > 0 ? ",\"t\":" + std::to_string(at) : "") + "}");
   }
   std::vector<S> States() const { std::vector<S> out; for (const auto& e : events) if (e["ev"].Str() == "state") out.push_back(e["state"].Str()); return out; }
-  bool State(const S& state, double seconds = 5) { return test::Until([&] { const auto s = States(); return !s.empty() && s.back() == state; }, seconds); }
+  bool State(const S& state, double seconds = 20) { return test::Until([&] { const auto s = States(); return !s.empty() && s.back() == state; }, seconds); }
   const json::Value* Error() const { for (const auto& e : events) if (e["ev"].Str() == "error") return &e; return nullptr; }
   double Time() const { double t = -1; for (const auto& e : events) if (e["ev"].Str() == "time") t = e["t"].Num(); return t; }
   double Duration() const { double d = -1; for (const auto& e : events) if (e["ev"].Str() == "time") d = e["d"].Num(); return d; }

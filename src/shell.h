@@ -66,6 +66,7 @@ public:
 
   Panel panel = Panel::Lyrics;
   bool panelOpen = false, fullPlayerOpen = false;
+  bool fullPlayerQueue = false; // Up next is on the full player's right, rather than the lyrics
   void Toggle(Panel target);
 
   // A playlist deleted here or on another device closes its section.

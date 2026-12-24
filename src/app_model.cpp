@@ -16,8 +16,10 @@ std::wstring ProfileFile(const wchar_t* name) {
 AppModel::AppModel(Outside outside)
     : settings(LoadSettings()), catalog(std::move(outside.catalog)), lyrics(std::move(outside.lyrics)), musicServer(std::move(outside.music)), serverIndex(musicServer, ServerIndex::DefaultPath()),
       audioHost(std::move(outside.speakers), {}), player(&serverIndex), account(std::move(outside.project), AccountStorage(), std::move(outside.account)),
-      listening(ProfileFile(L"listening.json")), blocklist(ProfileFile(L"hidden.json")), autoplay(Sources(), settings.autoplay), forYou(Sources()) {
+      listening(ProfileFile(L"listening.json")), blocklist(ProfileFile(L"hidden.json")), autoplay(Sources(), settings.autoplay), forYou(Sources()),
+      networkWatch_([this] { musicServer.NetworkChanged(); }) {
   musicServer.SetConfig(ServerConfiguration(settings));
+  if (outside.watchNetwork) networkWatch_.Start();
   audioHost.headers = [this](const std::string& url) { return musicServer.HeadersFor(url); };
   player.StartWithVolume(settings.volume);
   player.onVolume = [this](float volume) { settings.volume = volume; SaveSettingsSoon(); };
@@ -104,7 +106,11 @@ void AppModel::AccountChanged() {
   }
   // Each account keeps its own copy, so a second person signing in on the same PC sees only theirs.
   const auto id = Uuid::Parse(user->id);
-  playlists.Open(std::make_shared<SupabasePlaylists>(account.Config()->url, [this](net::Request request) { return account.Authorized(std::move(request)); }),
+  const auto send = [this, alive = std::weak_ptr<int>(alive_)](net::Request request) {
+    using Answer = Result<net::Response, AccountError>;
+    return alive.expired() ? Task<Answer>::Of(AccountError{AccountError::Kind::Offline}) : account.Authorized(std::move(request));
+  };
+  playlists.Open(std::make_shared<SupabasePlaylists>(account.Config()->url, send),
                  id ? ProfileFile((L"accounts\\" + Widen(id->Lower()) + L"\\playlists.json").c_str()) : L"");
 }
 

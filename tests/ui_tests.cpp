@@ -729,6 +729,212 @@ TEST(ui_settings, SigningOutAsksFirst) {
 
 // --- The window ---
 
+// --- Shortcuts and the menu ---
+
+namespace {
+constexpr ImGuiKey kCtrl = ImGuiMod_Ctrl, kAlt = ImGuiMod_Alt, kCtrlShift = (ImGuiKey)(ImGuiMod_Ctrl | ImGuiMod_Shift);
+}
+
+TEST(ui_keys, EverySectionHasItsNumber) {
+  Stage on;
+  using Kind = Section;
+  const Kind order[] = {Kind::Home, Kind::Explore, Kind::Search, Kind::Liked, Kind::Recent, Kind::Albums, Kind::Artists};
+  for (int i = 6; i >= 0; --i) {
+    on.Key((ImGuiKey)(ImGuiKey_1 + i), kCtrl);
+    CHECK(on.Shell().Current().kind == order[i]);
+  }
+}
+
+TEST(ui_keys, SearchTakesWhatIsTypedNext) {
+  Stage on;
+  REQUIRE(on.SongsArrived());
+  on.Key(ImGuiKey_F, kCtrl);
+  CHECK(on.Shell().Current().kind == Section::Search);
+  on.Type("quill l ");
+  CHECK_EQ(on.window->GetPage().search, S("quill l "));
+  // Again: all of it is selected, to be typed over.
+  on.Key(ImGuiKey_F, kCtrl);
+  on.Type("x");
+  CHECK_EQ(on.window->GetPage().search, S("x"));
+  on.Key(ImGuiKey_Escape);
+  CHECK_EQ(on.window->GetPage().search, S(""));
+}
+
+TEST(ui_keys, ThePlayerHasKeys) {
+  Stage on;
+  Player& player = on.app->player;
+  on.Key(ImGuiKey_Space); // nothing to play
+  CHECK(!player.ShowPlaying());
+  REQUIRE(Start(on));
+  on.Key(ImGuiKey_Space);
+  CHECK(!player.ShowPlaying());
+  on.Key(ImGuiKey_RightArrow);
+  CHECK(std::abs(player.DisplayTime() - 5) < 0.5);
+  on.Key(ImGuiKey_LeftArrow);
+  CHECK(player.DisplayTime() < 0.6);
+  const S first = player.Current()->title;
+  on.Key(ImGuiKey_RightArrow, kCtrl);
+  CHECK(player.Current()->title != first);
+  on.Key(ImGuiKey_LeftArrow, kCtrl);
+  CHECK_EQ(player.Current()->title, first);
+  const float volume = player.Volume();
+  on.Key(ImGuiKey_DownArrow, kCtrl);
+  CHECK(std::abs(player.Volume() - (volume - 0.05f)) < 0.001f);
+  on.Key(ImGuiKey_UpArrow, kCtrl);
+  CHECK(std::abs(player.Volume() - volume) < 0.001f);
+  on.Key(ImGuiKey_DownArrow, kCtrlShift);
+  CHECK(player.Muted());
+  on.Key(ImGuiKey_L);
+  CHECK(on.app->IsLiked(*player.Current()));
+  on.Key(ImGuiKey_L, kCtrl);
+  CHECK(!on.app->IsLiked(*player.Current()));
+  on.Key(ImGuiKey_S, kCtrlShift);
+  CHECK(player.Shuffle());
+  on.Key(ImGuiKey_R, kCtrlShift);
+  CHECK(player.Repeat() == Player::RepeatMode::All);
+}
+
+TEST(ui_keys, PanelsAndTheFullPlayerOpenAndClose) {
+  Stage on;
+  som::Shell& shell = on.Shell();
+  on.Key(ImGuiKey_F, kCtrlShift); // nothing to show in it
+  CHECK(!shell.fullPlayerOpen);
+  REQUIRE(Start(on));
+  on.Key(ImGuiKey_L, kCtrlShift);
+  CHECK(shell.panelOpen && shell.panel == som::Shell::Panel::Lyrics);
+  on.Key(ImGuiKey_U, kCtrlShift);
+  CHECK(shell.panelOpen && shell.panel == som::Shell::Panel::Queue);
+  on.Key(ImGuiKey_F, kCtrlShift);
+  CHECK(shell.fullPlayerOpen);
+  // What is on its right, not the panel under it.
+  on.Key(ImGuiKey_U, kCtrlShift);
+  CHECK(shell.fullPlayerQueue && shell.panel == som::Shell::Panel::Queue && shell.panelOpen);
+  on.Key(ImGuiKey_L, kCtrlShift);
+  CHECK(!shell.fullPlayerQueue);
+  on.Key(ImGuiKey_Escape); // one at a time
+  CHECK(!shell.fullPlayerOpen && shell.panelOpen);
+  on.Key(ImGuiKey_Escape);
+  CHECK(!shell.panelOpen);
+  // Going somewhere closes what would cover it.
+  on.Key(ImGuiKey_F, kCtrlShift);
+  on.Key(ImGuiKey_6, kCtrl);
+  CHECK(!shell.fullPlayerOpen && shell.Current().kind == Section::Albums);
+}
+
+TEST(ui_keys, NothingFiresWhileTyping) {
+  Stage on;
+  REQUIRE(Start(on));
+  Player& player = on.app->player;
+  const S title = player.Current()->title;
+  on.Key(ImGuiKey_L, kCtrlShift);
+  on.Key(ImGuiKey_F, kCtrl);
+  on.Type("l");
+  for (const ImGuiKey key : {ImGuiKey_Space, ImGuiKey_L, ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_F11}) on.Key(key);
+  for (const ImGuiKey key : {ImGuiKey_L, ImGuiKey_N, ImGuiKey_1, ImGuiKey_RightArrow, ImGuiKey_LeftArrow, ImGuiKey_UpArrow, ImGuiKey_Comma}) on.Key(key, kCtrl);
+  for (const ImGuiKey key : {ImGuiKey_S, ImGuiKey_R, ImGuiKey_U, ImGuiKey_F, ImGuiKey_DownArrow, ImGuiKey_LeftArrow}) on.Key(key, kCtrlShift);
+  on.Key(ImGuiKey_LeftArrow, kAlt);
+  CHECK(player.ShowPlaying() && player.Current()->title == title && !on.app->IsLiked(*player.Current()));
+  CHECK(!player.Shuffle() && player.Repeat() == Player::RepeatMode::Off && !player.Muted());
+  CHECK(on.Shell().Current().kind == Section::Search && !on.Shell().fullPlayerOpen && on.Shell().panel == som::Shell::Panel::Lyrics);
+  CHECK(!on.Ui().dialogs.IsOpen() && !on.Ui().settingsOpen && !on.Ui().host.fullScreen);
+  // Esc still does.
+  CHECK(on.Shell().panelOpen);
+  on.Key(ImGuiKey_Escape);
+  CHECK(!on.Shell().panelOpen);
+  on.Key(ImGuiKey_Space); // and now nothing is being typed
+  CHECK(!player.ShowPlaying());
+}
+
+TEST(ui_keys, AltGrTypesRatherThanCommands) {
+  Stage on;
+  REQUIRE(Start(on));
+  const ImGuiKey altGr = (ImGuiKey)(ImGuiMod_Ctrl | ImGuiMod_Alt);
+  for (const ImGuiKey key : {ImGuiKey_L, ImGuiKey_F, ImGuiKey_N, ImGuiKey_2, ImGuiKey_Comma, ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_Space}) on.Key(key, altGr);
+  CHECK(on.app->player.ShowPlaying() && !on.app->IsLiked(*on.app->player.Current()));
+  CHECK(on.Shell().Current().kind == Section::Home && !on.Ui().dialogs.IsOpen() && !on.Ui().settingsOpen);
+}
+
+TEST(ui_keys, BackAndForwardByKeyAndMouse) {
+  Stage on;
+  REQUIRE(on.SongsArrived());
+  on.Key(ImGuiKey_6, kCtrl);
+  on.Ui().Go(Route::Decade(1960));
+  on.Frame(2);
+  on.Key(ImGuiKey_LeftArrow, kAlt);
+  CHECK(on.Shell().Path().empty() && on.Shell().CanGoForward());
+  on.Key(ImGuiKey_RightArrow, kAlt);
+  CHECK_EQ(on.Shell().Path().size(), 1u);
+  on.ClickAt({600, 400}, 3); // the side buttons
+  CHECK(on.Shell().Path().empty());
+  on.ClickAt({600, 400}, 4);
+  CHECK_EQ(on.Shell().Path().size(), 1u);
+}
+
+TEST(ui_keys, F11FillsTheScreenWithThePlayer) {
+  Stage on;
+  on.Key(ImGuiKey_F11); // nothing plays: only the window
+  CHECK(on.Ui().host.fullScreen && !on.Shell().fullPlayerOpen);
+  on.Key(ImGuiKey_F11);
+  CHECK(!on.Ui().host.fullScreen);
+  REQUIRE(Start(on));
+  on.Key(ImGuiKey_F11);
+  CHECK(on.Ui().host.fullScreen && on.Shell().fullPlayerOpen);
+  on.Key(ImGuiKey_Escape);
+  CHECK(!on.Ui().host.fullScreen && !on.Shell().fullPlayerOpen);
+  on.Key(ImGuiKey_F11);
+  on.Key(ImGuiKey_F11);
+  CHECK(!on.Ui().host.fullScreen && !on.Shell().fullPlayerOpen);
+}
+
+TEST(ui_keys, SettingsAndNewPlaylist) {
+  Stage on;
+  REQUIRE(Start(on));
+  on.Key(ImGuiKey_Comma, kCtrl);
+  REQUIRE(on.Ui().settingsOpen);
+  on.Key(ImGuiKey_2, kCtrl); // the page is covered
+  CHECK(on.Shell().Current().kind == Section::Home);
+  on.Key(ImGuiKey_Space); // but the music can still be stopped
+  CHECK(!on.app->player.ShowPlaying());
+  on.Key(ImGuiKey_Escape);
+  CHECK(!on.Ui().settingsOpen);
+  on.Key(ImGuiKey_N, kCtrl);
+  REQUIRE(on.Ui().dialogs.IsOpen());
+  on.Type("Night drive");
+  on.Key(ImGuiKey_Enter);
+  REQUIRE(on.app->playlists.Playlists().size() == 1);
+  CHECK_EQ(on.app->playlists.Playlists()[0].name, S("Night drive"));
+}
+
+TEST(ui_keys, TheMenuShowsWhatTheKeysDo) {
+  Stage on;
+  REQUIRE(Start(on));
+  on.Press("menu");
+  REQUIRE(on.Ui().menus.IsOpen());
+  for (const char* words : {"New Playlist", "Ctrl+N", "Search", "Ctrl+F", "View", "Playback", "Settings…", "Ctrl+,"}) if (!on.Shows(words)) test::Fail(__FILE__, __LINE__, S(words) + " isn't in the menu");
+  on.Click("Playback");
+  on.Frame(2);
+  for (const char* words : {"Pause", "Space", "Next Song", "Ctrl+→", "Previous Song", "Ctrl+←", "Skip Forward 5 Seconds", "→", "Skip Back 5 Seconds", "←", "Like Song", "Ctrl+L", "Shuffle",
+                            "Ctrl+Shift+S", "Repeat: Off", "Ctrl+Shift+R", "Volume Up", "Ctrl+↑", "Volume Down", "Ctrl+↓", "Mute", "Ctrl+Shift+↓"})
+    if (!on.Shows(words)) test::Fail(__FILE__, __LINE__, S(words) + " isn't in the menu");
+  on.Picture("menu-playback");
+  on.Click("Repeat: Off");
+  CHECK(on.app->player.Repeat() == Player::RepeatMode::All && !on.Ui().menus.IsOpen());
+  on.Press("menu");
+  on.Click("View");
+  on.Frame(2);
+  for (const char* words : {"Ctrl+1", "Ctrl+7", "Ctrl+Shift+L", "Full Player", "Ctrl+Shift+F", "Up Next", "Ctrl+Shift+U", "Back", "Alt+←", "Enter Full Screen", "F11"})
+    if (!on.Shows(words)) test::Fail(__FILE__, __LINE__, S(words) + " isn't in the menu");
+  on.Picture("menu-view");
+  on.Click("Artists");
+  CHECK(on.Shell().Current().kind == Section::Artists);
+  // It is there with the sidebar hidden too.
+  on.Press("sidebar");
+  on.Rest(0.4);
+  on.Press("menu");
+  CHECK(on.Ui().menus.IsOpen());
+  on.Picture("menu");
+}
+
 TEST(ui_window, ItsButtonsAndItsBar) {
   Stage on;
   on.Press("minimize");

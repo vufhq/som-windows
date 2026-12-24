@@ -4,6 +4,7 @@
 #include "../artwork.h"
 #include "../gpu.h"
 #include "../update.h"
+#include "commands.h"
 #include "imgui_internal.h"
 
 namespace som::ui {
@@ -98,11 +99,13 @@ void Window::Gate(const Box& window) {
 }
 
 void Window::Main(const Box& window) {
+  Commands(ui).Keys();
   ui.shell.PlaylistsChanged(app_.playlists);
   SyncPages();
   grip_.band = {0, 0, window.w, S(kBar)};
 
   Shell& shell = ui.shell;
+  if (!shell.fullPlayerOpen && std::exchange(ui.filledByPlayer, false) && ui.host.fullScreen && ui.host.toggleFullScreen) ui.host.toggleFullScreen();
   const float full = fullShown_.To(shell.fullPlayerOpen ? 1.0f : 0.0f, Curve::Smooth, 0.3f);
   if (full < 1) {
     // Under the full player nothing hears of the pointer.
@@ -144,7 +147,10 @@ void Window::Main(const Box& window) {
     ImGui::EndDisabled();
     CollectPresses(nullptr);
     group.Fade(full);
-  } else if (!shell.fullPlayerOpen) full_.Closed();
+  } else if (!shell.fullPlayerOpen) {
+    full_.Closed();
+    shell.fullPlayerQueue = false;
+  }
 }
 
 // --- Pages ------------------------------------------------------------------------------------------
@@ -199,7 +205,7 @@ void Window::Toolbar(const Box& detail) {
     group.Fade(page.scroll.at / S(14));
   }
   const float middle = S(kBar) / 2;
-  float left = box.x + S(14);
+  float left = box.x + S(10);
   const auto round = [&](const char* id, float x, Icon icon, float size, bool enabled) {
     const Box place{x, Snap(middle - S(15)), S(30), S(30)};
     const Touch t = Press(id, place, enabled);
@@ -208,10 +214,12 @@ void Window::Toolbar(const Box& detail) {
     return t.clicked;
   };
   if (!sidebarOpen_) {
+    MenuButton(left);
+    left += S(30 + 6);
     if (round("sidebar", left, Icon::Sidebar, 16, true)) sidebarOpen_ = true;
     Hint("Show Sidebar");
     left += S(30 + 6);
-  }
+  } else left += S(4);
   if (ui.shell.CanGoBack() && round("back", left, Icon::ChevronLeft, 15, true)) ui.shell.Back();
 
   float right = box.Right() - S(kButton * 3 + 10);
@@ -232,6 +240,7 @@ void Window::Toolbar(const Box& detail) {
     }
     const FieldTouch t = Field("search", {field.x + S(28), field.y, field.w - S(clear ? 56.0f : 36.0f), field.h}, page.search, {.hint = hint, .focus = std::exchange(ui.focusSearch, false), .size = 13});
     Border(field, Ink(t.active ? 0.3f : 0.06f), S(7));
+    if (t.escaped) page.search.clear();
     if (t.submitted) page.Submitted(ui);
     right = field.x - S(8);
   } else ui.focusSearch = false;
@@ -262,7 +271,18 @@ bool Window::SidebarRow(const char* id, const Box& box, const std::string& title
   return t.clicked;
 }
 
+// Every command and its shortcut, as in the Mac's menu bar.
+void Window::MenuButton(float x) {
+  const Box place{x, Snap(S(kBar) / 2 - S(15)), S(30), S(30)};
+  const Touch t = Press("menu", place);
+  Hint("Menu");
+  if (t.hovered) Fill(place, Ink(0.08f), S(7));
+  Symbol(Icon::Menu, place.Center(), 15, Ink(ink::kBody * Dim(t)), Weight::Medium);
+  if (t) ui.menus.Open(Commands(ui).Menu(), place);
+}
+
 void Window::SidebarHead(const Box& box) {
+  MenuButton(box.x + S(10));
   const Box place{box.Right() - S(10 + 30), Snap(S(kBar) / 2 - S(15)), S(30), S(30)};
   const Touch t = Press("sidebar", place);
   Hint("Hide Sidebar");

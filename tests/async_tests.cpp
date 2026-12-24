@@ -1,5 +1,7 @@
 #include "test.h"
+#include <atomic>
 #include <memory>
+#include <windows.h>
 
 using namespace som;
 using async::Promise;
@@ -52,6 +54,22 @@ TEST(async, TimersRunInOrderAndCanBeCancelled) {
   CHECK(test::Until([&] { return order.size() == 2; }));
   CHECK((order == std::vector<int>{1, 2}));
   CHECK(async::SecondsUntilNextTimer() < 0);
+}
+
+TEST(async, AResetAlsoDropsAnswersStillOnTheirWay) {
+  std::atomic<bool> go{false}, gone{false};
+  bool answered = false;
+  async::Spawn([&]() -> Task<void> {
+    co_await async::OnWorker([&] { while (!go) ::Sleep(1); gone = true; });
+    answered = true;
+  });
+  async::RunReady();
+  async::Reset(); // as if whoever asked had gone
+  go = true;
+  while (!gone) ::Sleep(1);
+  test::Until([] { return false; }, 0.05);
+  CHECK(!answered);
+  CHECK(test::Wait(async::OnWorker([] { return true; }))); // and what is asked from now on is answered
 }
 
 TEST(async, CancelReachesLateListenersToo) {

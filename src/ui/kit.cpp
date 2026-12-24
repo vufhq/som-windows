@@ -466,6 +466,7 @@ FieldTouch Field(const char* name, const Box& box, std::string& value, const Fie
   out.submitted = ImGui::InputTextEx(label.c_str(), nullptr, value.data(), (int)value.capacity() + 1, {box.w, box.h}, flags, grow, &value);
   out.changed = value != before;
   out.active = ImGui::IsItemActive();
+  out.escaped = active && !out.active && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
   // All of what is in it is selected, to be typed over. ImGui leaves the cursor where it was if it was the last
   // field typed in, as a playlist's name is each time one is named.
   if (const ImGuiID id = ImGui::GetID(label.c_str()); out.active && g.focusing == id) {

@@ -40,6 +40,8 @@ add_library(som_core STATIC
   src/model.cpp
   src/music_server.cpp
   src/net.cpp
+  src/network_watch.cpp
+  src/now_playing.cpp
   src/picture.cpp
   src/player.cpp
   src/playlist.cpp
@@ -52,6 +54,7 @@ add_library(som_core STATIC
   src/shell.cpp
   src/song_stream.cpp
   src/speakers.cpp
+  src/system_controls.cpp
   src/text.cpp
   src/update.cpp
 )
@@ -83,7 +86,7 @@ if(SOM_BUILD_TESTS)
   target_compile_definitions(som_core PRIVATE SOM_DEVELOPMENT)
 endif()
 target_link_libraries(som_core PUBLIC winhttp ws2_32 iphlpapi crypt32 bcrypt icu shell32 ole32 oleaut32 propsys advapi32 windowscodecs
-  mfplat mfreadwrite mfuuid delayimp mmdevapi avrt)
+  mfplat mfreadwrite mfuuid delayimp mmdevapi avrt runtimeobject shcore shlwapi)
 # Windows' "N" editions have no Media Foundation until it is added; som still has to start and say so.
 target_link_options(som_core INTERFACE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll /IGNORE:4199)
 
@@ -136,6 +139,7 @@ add_library(som_ui STATIC
   src/artwork.cpp
   src/ui/account_views.cpp
   src/ui/album_pages.cpp
+  src/ui/commands.cpp
   src/ui/dialog.cpp
   src/ui/explore.cpp
   src/ui/full_player.cpp

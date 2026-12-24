@@ -34,6 +34,7 @@ struct Ui {
   Dialogs dialogs;
   Smoke smoke; // behind Home and the sign-in screen
   bool settingsOpen = false;
+  bool filledByPlayer = false; // F11 filled the screen with the full player: closing it leaves full screen
   bool focusSearch = false; // put the cursor in the toolbar's search field, if the page has one
 
   void Go(Route route) { shell.Push(std::move(route)); }

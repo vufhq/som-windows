@@ -22,6 +22,9 @@ void SetCovers(Covers covers);
 // New server settings: covers from the old server are dropped.
 void ForgetCovers();
 
+// A cover as the picture file it is, from the music server or the web.
+Task<std::optional<std::string>> Fetch(std::string artwork, int size);
+
 void BeginFrame();
 void Shutdown();
 

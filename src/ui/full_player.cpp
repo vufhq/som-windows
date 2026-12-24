@@ -22,7 +22,7 @@ float FullPlayer::Layout::LineGap() const { return std::round(LyricsSize() * 0.8
 
 void FullPlayer::Closed() {
   feed_.Forget();
-  showQueue_ = scrubbing_ = false;
+  scrubbing_ = false;
   song_ = 0;
   pictures_ = {};
   fade_.Jump(1);
@@ -44,8 +44,10 @@ void FullPlayer::Draw(Ui& ui, const Box& window) {
     const Box band{window.x + S(layout.margin), window.y + S(Layout::kTop), window.w - S(layout.margin) * 2, window.h - S(Layout::kTop + Layout::kBottom)};
     Controls(ui, *song, layout, band);
     const Box side{band.x + S(layout.cover + Layout::kGutter), band.y, S(layout.lyrics), band.h};
-    if (showQueue_) queue_.Draw(ui, side);
-    else Lyrics(ui, *song, layout, side);
+    if (ui.shell.fullPlayerQueue) {
+      feed_.Forget();
+      queue_.Draw(ui, side);
+    } else Lyrics(ui, *song, layout, side);
   } else TextIn(window, Ink(ink::kMuted), "Nothing playing", Aligned(font::Body(), Align::Center));
 
   int pane = 3;
@@ -77,15 +79,12 @@ void FullPlayer::Draw(Ui& ui, const Box& window) {
   capsule(choice);
   for (int i = 0; i < 2; ++i) {
     const Box part{choice.x + S(4) + S(44) * (float)i, choice.y + S(4), S(40), S(30)};
-    const bool on = showQueue_ == (i == 1);
+    const bool on = ui.shell.fullPlayerQueue == (i == 1);
     const Touch t = Press(i ? "up next" : "lyrics", part);
     Hint(i ? "Up next" : "Lyrics");
     if (on) Fill(part, Accent(Dim(t)), part.h / 2);
     Symbol(i ? Icon::ListBullet : Icon::QuoteBubble, part.Center(), 14, Faded(on ? OnAccent() : Ink(ink::kStrong), Dim(t)), Weight::Medium);
-    if (t) {
-      showQueue_ = i == 1;
-      if (showQueue_) feed_.Forget();
-    }
+    if (t) ui.shell.fullPlayerQueue = i == 1;
   }
   if (player.ShowPlaying()) WakeIn(0.25);
 }
