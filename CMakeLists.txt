@@ -49,6 +49,7 @@ add_library(som_core STATIC
   src/server_index.cpp
   src/server_music.cpp
   src/settings.cpp
+  src/shell.cpp
   src/song_stream.cpp
   src/speakers.cpp
   src/text.cpp
@@ -112,6 +113,7 @@ endfunction()
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/shaders/shaders)
 som_shader(screen.hlsl vs_4_0 screen_vertex)
 som_shader(glass.hlsl ps_4_0 glass_shrink glass_blur)
+som_shader(tone.hlsl ps_4_0 tone)
 som_shader(seersucker.hlsl ps_4_0 seersucker_field seersucker_post)
 som_shader(smoke.hlsl ps_4_0 smoke_colour)
 som_shader(smoke.hlsl cs_5_0 smoke_advect smoke_divergence smoke_pressure smoke_project smoke_resample)
@@ -128,17 +130,36 @@ add_library(som_look STATIC
 target_include_directories(som_look PRIVATE ${CMAKE_BINARY_DIR}/shaders)
 target_link_libraries(som_look PUBLIC som_core imgui d3d11 d2d1 dwrite windowscodecs)
 
+# The interface: every screen, and what they are made of. The window itself is in main.cpp, so the tests can run
+# all of this without one.
+add_library(som_ui STATIC
+  src/artwork.cpp
+  src/ui/account_views.cpp
+  src/ui/album_pages.cpp
+  src/ui/dialog.cpp
+  src/ui/explore.cpp
+  src/ui/full_player.cpp
+  src/ui/home.cpp
+  src/ui/kit.cpp
+  src/ui/library_pages.cpp
+  src/ui/menu.cpp
+  src/ui/panel.cpp
+  src/ui/parts.cpp
+  src/ui/player_bar.cpp
+  src/ui/playlist_page.cpp
+  src/ui/search.cpp
+  src/ui/settings_panel.cpp
+  src/ui/window.cpp
+)
+target_link_libraries(som_ui PUBLIC som_core som_look imgui)
+
 add_executable(som WIN32
   src/main.cpp
-  src/ui.cpp
-  src/draw.cpp
-  src/artwork.cpp
   resources/som.rc
   ${IMGUI_DIR}/backends/imgui_impl_win32.cpp
   ${IMGUI_DIR}/backends/imgui_impl_dx11.cpp
 )
-target_link_libraries(som PRIVATE som_core som_look imgui
-  d3d11 dxgi d3dcompiler dwmapi shlwapi version)
+target_link_libraries(som PRIVATE som_ui dxgi d3dcompiler dwmapi)
 
 # The app loads its fonts from beside the executable. Run on every build, including when only they changed.
 add_custom_target(som_assets ALL

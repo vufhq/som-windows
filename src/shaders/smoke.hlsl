@@ -128,7 +128,10 @@ float3 Palette(float t) {
 
 Texture2D<float2> smokeVelocity : register(t0);
 float4 smoke_colour(Screen input) : SV_Target {
-  float2 vel = smokeVelocity.SampleLevel(linearClamp, input.uv, 0);
+  // Drawn from inside the grid's still border, which would show as a dark line along the page's edges.
+  float2 cells;
+  smokeVelocity.GetDimensions(cells.x, cells.y);
+  float2 vel = smokeVelocity.SampleLevel(linearClamp, lerp(1.5 / cells, 1.0 - 1.5 / cells, input.uv), 0);
   float speed = clamp(length(vel) * 2.2, 0.0, 1.0);
   float shimmer = ValueNoise(input.uv * 6.0 + time * 0.15) * 0.06 - 0.03;
   float t = clamp(speed + shimmer, 0.0, 1.0);

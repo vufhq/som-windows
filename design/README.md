@@ -4,7 +4,7 @@ One set of tokens for som on Windows, Mac and phone. `tokens.json` is the source
 values are generated from it, so a colour or a size changes in one place.
 
 ```text
-design/tokens.json ──node design/build.mjs──▶ src/som_tokens.h            Windows (Dear ImGui)
+design/tokens.json ──node design/build.mjs──▶ design/dist/som_tokens.h    Windows (Dear ImGui)
                                            ├─▶ design/dist/SomTokens.swift Mac and iPhone (SwiftUI)
                                            └─▶ design/dist/som-tokens.css  website, web views
 ```
@@ -15,10 +15,10 @@ so the same file can be uploaded there unchanged.
 
 ## Using it
 
-**Windows.** `src/theme.h` includes the generated header. Colours are `som::tokens::color::kInk`
-and friends (ImU32); lengths are logical pixels, multiplied by the DPI scale; `type::kDisplay` holds
-the size, line height, weight, tracking and font file of each text style, and `main.cpp` bakes one
-font per style.
+**Windows.** Add `dist/som_tokens.h` to the project. Colours are `som::tokens::color::kInk` and friends
+(ImU32); lengths are logical pixels, multiplied by the DPI scale; `type::kDisplay` holds the size, line
+height, weight, tracking and font file of each text style. som for Windows itself no longer uses these:
+it follows the Mac app, and its values are in `src/look.h`, from the Mac's `Theme.swift`.
 
 **Mac and iPhone.** Add `dist/SomTokens.swift` and the three Inter files (`third_party/inter`) to the
 target, and register the fonts (`UIAppFonts` on iOS, `ATSApplicationFontsPath` on macOS).

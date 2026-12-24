@@ -48,4 +48,8 @@ void DrawPassInto(const Texture& target, ID3D11PixelShader* shader, ID3D11Buffer
 // `id` tells one pane from another between frames.
 void Glass(ImDrawList* dl, int id, ImVec2 min, ImVec2 max, float rounding, float radius, float saturation, ImU32 tint);
 
+// What `dl` draws between these two loses its colour: 0 is grey, 1 leaves it alone.
+void BeginTone(ImDrawList* dl, float saturation);
+void EndTone(ImDrawList* dl);
+
 } // namespace som::gpu

@@ -35,13 +35,14 @@ Screen::~Screen() {
   som::gpu::Shutdown();
 }
 
-void Screen::Frame(const std::function<void()>& build, ImU32 clear) {
+void Screen::Frame(const std::function<void()>& build, ImU32 clear, bool draw) {
   time += 1.0 / 60;
   som::type::BeginFrame();
   ImGui_ImplDX11_NewFrame();
   ImGui::NewFrame();
   build();
   ImGui::Render();
+  if (!draw) return;
   const ImVec4 page = ImGui::ColorConvertU32ToFloat4(clear);
   ID3D11DeviceContext* context = som::gpu::Context();
   context->OMSetRenderTargets(1, target_.target.GetAddressOf(), nullptr);

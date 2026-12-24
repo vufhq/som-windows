@@ -6,6 +6,7 @@
 #include <iterator>
 #include <unordered_map>
 #include <vector>
+#include "backdrop.h"
 #include "motion.h"
 #include "net.h"
 #include "picture.h"
@@ -21,6 +22,8 @@ struct Entry {
   ComPtr<ID3D11ShaderResourceView> srv;
   double readyAt = 0;
   int lastUsed = 0;
+  int width = 0, height = 0;
+  std::vector<uint8_t> little; // only for one asked for by Little
   uint64_t request = 0; // which Load this is waiting for
   bool server = false;
 };
@@ -34,6 +37,7 @@ constexpr double kFadeSeconds = 0.25;
 ID3D11Device* g_device = nullptr;
 std::unordered_map<std::string, Entry> g_cache;
 Covers g_covers;
+Web g_web;
 uint64_t g_requests = 0;
 int g_frame = 0;
 bool g_animating = false;
@@ -50,28 +54,28 @@ bool Upload(Entry& e, const Picture& picture) {
   desc.Usage = D3D11_USAGE_IMMUTABLE;
   desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
   const D3D11_SUBRESOURCE_DATA init{picture.rgba.data(), (UINT)picture.width * 4, 0};
+  e.width = picture.width;
+  e.height = picture.height;
   ComPtr<ID3D11Texture2D> texture;
   if (FAILED(g_device->CreateTexture2D(&desc, &init, &texture))) return false;
   return SUCCEEDED(g_device->CreateShaderResourceView(texture.Get(), nullptr, &e.srv));
 }
 
 // Fetches and decodes a cover. Its entry may be gone, or be a newer one, by the time it arrives.
-Task<void> Load(std::string key, std::string base, int size, uint64_t request) {
+Task<void> Load(std::string key, std::string base, int size, uint64_t request, bool shrink) {
   std::optional<std::string> bytes;
   if (const std::string cover = server_cover::Id(base); !cover.empty()) {
     if (g_covers) bytes = co_await g_covers(cover, size);
   } else {
-    net::Request r;
-    r.url = key;
-    net::Response answer = co_await net::Fetch(net::Client::General, std::move(r));
-    if (answer.status == 200) bytes = std::move(answer.body);
+    bytes = co_await g_web(Url(base, size));
   }
   std::optional<Picture> picture;
   if (bytes) picture = co_await async::OnWorker([bytes = std::move(*bytes)] { return Picture::Decode(bytes, kTiers[kTierCount - 1]); });
   const auto it = g_cache.find(key);
   if (it == g_cache.end() || it->second.request != request) co_return;
   Entry& e = it->second;
-  e.state = picture && Upload(e, *picture) ? Entry::State::Ready : Entry::State::Failed;
+  if (shrink && picture) e.little = Backdrop::Shrink(picture->rgba.data(), picture->width, picture->height);
+  e.state = picture && (shrink || Upload(e, *picture)) ? Entry::State::Ready : Entry::State::Failed;
   e.readyAt = ImGui::GetTime();
 }
 
@@ -80,11 +84,46 @@ std::string Key(const std::string& base, int size) {
   return server_cover::Id(base).empty() ? Url(base, size) : std::to_string(size) + "/" + base;
 }
 
-ImTextureID Texture(const Entry& e) { return (ImTextureID)(intptr_t)e.srv.Get(); }
+Cover Shown(const Entry& e, float fade) {
+  Cover c{(ImTextureID)(intptr_t)e.srv.Get(), fade};
+  if (e.width > e.height && e.height > 0) {
+    const float spare = (1 - (float)e.height / (float)e.width) / 2;
+    c.uv0.x = spare;
+    c.uv1.x = 1 - spare;
+  } else if (e.width > 0) {
+    const float spare = (1 - (float)e.width / (float)e.height) / 2;
+    c.uv0.y = spare;
+    c.uv1.y = 1 - spare;
+  }
+  return c;
+}
+
+// The entry for a cover, asked for now if it is wanted for the first time, or didn't arrive before and has
+// come back into view.
+Entry& Want(const std::string& key, const std::string& base, int size, bool shrink) {
+  auto [it, inserted] = g_cache.try_emplace(key);
+  Entry& e = it->second;
+  const bool again = e.state == Entry::State::Failed && e.lastUsed < g_frame - 1;
+  e.lastUsed = g_frame;
+  if (inserted || again) {
+    e.state = Entry::State::Loading;
+    e.server = !server_cover::Id(base).empty();
+    e.request = ++g_requests;
+    Load(key, base, size, e.request, shrink);
+  }
+  return g_cache.at(key);
+}
 
 } // namespace
 
-void Init(ID3D11Device* device) { g_device = device; }
+void Init(ID3D11Device* device, Web web) {
+  g_device = device;
+  g_web = web ? std::move(web) : [](std::string url) -> Task<std::optional<std::string>> {
+    net::Response answer = co_await net::Fetch(net::Client::General, {std::move(url)});
+    if (answer.status != 200) co_return std::nullopt;
+    co_return std::move(answer.body);
+  };
+}
 
 void SetCovers(Covers covers) { g_covers = std::move(covers); }
 
@@ -134,28 +173,15 @@ int PixelSize(float px) {
   return kTiers[kTierCount - 1];
 }
 
-ImTextureID Get(const std::string& base, float px, float* fade) {
-  if (fade) *fade = 1.0f;
-  if (base.empty() || !g_device) return 0;
+Cover Get(const std::string& base, float px) {
+  if (base.empty() || !g_device) return {};
   const int size = PixelSize(px);
-  const std::string key = Key(base, size);
-  auto [it, inserted] = g_cache.try_emplace(key);
-  Entry& e = it->second;
-  // One that didn't arrive is asked for again when it comes back into view.
-  const bool again = e.state == Entry::State::Failed && e.lastUsed < g_frame - 1;
-  e.lastUsed = g_frame;
-  if (inserted || again) {
-    e.state = Entry::State::Loading;
-    e.server = !server_cover::Id(base).empty();
-    e.request = ++g_requests;
-    Load(key, base, size, e.request);
-  }
+  const Entry& e = Want(Key(base, size), base, size, false);
   if (e.state == Entry::State::Ready) {
     // A cover from the server appears at once; one from the web fades in.
     const float f = e.server ? 1.0f : motion::EaseOut((float)((ImGui::GetTime() - e.readyAt) / kFadeSeconds));
     if (f < 1.0f) g_animating = true;
-    if (fade) *fade = f;
-    return Texture(e);
+    return Shown(e, f);
   }
   // Until it arrives, any other size of the same artwork will do.
   for (int i = kTierCount - 1; i >= 0; --i) {
@@ -163,10 +189,17 @@ ImTextureID Get(const std::string& base, float px, float* fade) {
     auto alt = g_cache.find(Key(base, kTiers[i]));
     if (alt != g_cache.end() && alt->second.state == Entry::State::Ready) {
       alt->second.lastUsed = g_frame;
-      return Texture(alt->second);
+      return Shown(alt->second, 1);
     }
   }
-  return 0;
+  return {};
+}
+
+const std::vector<uint8_t>* Little(const std::string& base) {
+  if (base.empty() || !g_device) return nullptr;
+  constexpr int kSize = 200;
+  const Entry& e = Want("little/" + Key(base, kSize), base, kSize, true);
+  return e.state == Entry::State::Ready ? &e.little : nullptr;
 }
 
 bool Animating() { return g_animating; }

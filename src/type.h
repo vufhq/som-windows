@@ -2,6 +2,7 @@
 #include <cfloat>
 #include <string>
 #include <string_view>
+#include <vector>
 #include "imgui.h"
 
 // Words and symbols. DirectWrite lays text out, so every script is shaped and finds a font, and Direct2D
@@ -44,7 +45,7 @@ enum class Icon {
   ListBullet, QuoteBubble, QuoteText, Ellipsis, EllipsisCircle, Plus, Pencil, Trash, MinusCircle, Checkmark, CheckCircleFill,
   Xmark, ChevronLeft, ChevronRight, ChevronDown, ChevronUpDown, ArrowUpRight, ArrowToTop, ArrowClockwise, Sync, PlayNext,
   AddToQueue, ThumbsDown, Infinity, CloudSlash, CloudWarning, WarningCircle, WarningFill, WifiWarning, LockWarning, Server,
-  Asterisk, Menu, Sidebar, Mark, Minimize, Maximize, Restore, Close,
+  Asterisk, Menu, Sidebar, House, Globe, Clock, Mark, Minimize, Maximize, Restore, Close,
   Count,
 };
 // Centred on `center`, at the size it would have beside text of `size`.
@@ -59,5 +60,8 @@ void Shadow(ImDrawList* dl, ImVec2 min, ImVec2 max, float rounding, float radius
 
 // How many textures hold it all, for the tests.
 int Pages();
+// Everything Draw is asked for goes into the list too, while there is one: what the screen says, for the tests.
+struct Said { std::string text; ImVec2 at, size; ImU32 color; bool cut = false; }; // `cut`: it ends in "…"
+void Listen(std::vector<Said>* into);
 
 } // namespace som::type

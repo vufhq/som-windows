@@ -12,7 +12,9 @@ struct ID3D11Device;
 // never under an address that carries the key.
 namespace som::artwork {
 
-void Init(ID3D11Device* device);
+// `web` fetches a cover that isn't from the music server; the tests pass their own.
+using Web = std::function<Task<std::optional<std::string>>(std::string url)>;
+void Init(ID3D11Device* device, Web web = {});
 // Where covers from the music server come from: MusicServer::CoverArt, which adds the key and any
 // access token.
 using Covers = std::function<Task<std::optional<std::string>>(std::string id, int size)>;
@@ -23,10 +25,17 @@ void ForgetCovers();
 void BeginFrame();
 void Shutdown();
 
-// The texture for an iTunes artwork URL (artworkUrl100) or a server cover ("som-server-cover:…") drawn `px` physical pixels wide, or 0 while
-// it loads. A smaller size already on hand stands in until the right one arrives. `fade` receives a
-// 0..1 fade-in amount.
-ImTextureID Get(const std::string& artworkUrl100, float px, float* fade = nullptr);
+struct Cover {
+  ImTextureID texture{}; // none while it loads
+  float fade = 1;        // how far it has faded in, 0…1
+  ImVec2 uv0{0, 0}, uv1{1, 1}; // the square in the middle of a picture that isn't one
+  explicit operator bool() const { return texture != ImTextureID{}; }
+};
+// An iTunes artwork URL (artworkUrl100) or a server cover ("som-server-cover:…"), drawn `px` pixels wide. A
+// size already on hand stands in until the right one arrives.
+Cover Get(const std::string& artwork, float px);
+// Backdrop::Shrink's copy of the cover, for the full player's backdrop; nothing until it has arrived.
+const std::vector<uint8_t>* Little(const std::string& artwork);
 // True while any artwork is fading in.
 bool Animating();
 

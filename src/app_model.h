@@ -35,6 +35,8 @@ public:
     MusicServer::Request music;
     std::optional<SupabaseConfig> project = SupabaseConfig::FromBuild();
     Account::Request account;
+    Catalog::Fetch catalog;
+    Lyrics::Fetch lyrics;
   };
   AppModel() : AppModel(Outside{}) {}
   explicit AppModel(Outside outside);

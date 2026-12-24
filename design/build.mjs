@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Generates every platform's tokens from design/tokens.json, the one source:
-//   src/som_tokens.h            Windows (Dear ImGui, C++)
+//   design/dist/som_tokens.h    Windows (Dear ImGui, C++)
 //   design/dist/SomTokens.swift Mac and iPhone (SwiftUI)
 //   design/dist/som-tokens.css  the website and any web view
 // Run from anywhere: `node design/build.mjs`. `--check` exits 1 when an output is stale.
@@ -9,7 +9,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const root = join(here, '..');
 const tokens = JSON.parse(readFileSync(join(here, 'tokens.json'), 'utf8'));
 const check = process.argv.includes('--check');
 
@@ -190,7 +189,7 @@ function css() {
 // --- Write ----------------------------------------------------------------------------------------
 
 const outputs = [
-  [join(root, 'src', 'som_tokens.h'), cpp()],
+  [join(here, 'dist', 'som_tokens.h'), cpp()],
   [join(here, 'dist', 'SomTokens.swift'), swift()],
   [join(here, 'dist', 'som-tokens.css'), css()],
 ];

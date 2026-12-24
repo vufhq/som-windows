@@ -8,6 +8,7 @@
 #include "shaders/glass_blur.h"
 #include "shaders/glass_shrink.h"
 #include "shaders/screen_vertex.h"
+#include "shaders/tone.h"
 
 namespace som::gpu {
 namespace {
@@ -23,11 +24,11 @@ struct State {
   ComPtr<ID3D11Device> device;
   ComPtr<ID3D11DeviceContext> context;
   ComPtr<ID3D11VertexShader> screen;
-  ComPtr<ID3D11PixelShader> shrink, blur;
+  ComPtr<ID3D11PixelShader> shrink, blur, tone;
   ComPtr<ID3D11SamplerState> linear;
   ComPtr<ID3D11RasterizerState> raster, clipped;
   ComPtr<ID3D11BlendState> opaque;
-  Constants glass;
+  Constants glass, toned;
   std::unordered_map<int, Pane> panes;
   bool compute = false;
 };
@@ -78,6 +79,7 @@ void Init(ID3D11Device* device, ID3D11DeviceContext* context) {
   device->CreateVertexShader(k_screen_vertex, sizeof k_screen_vertex, nullptr, &g.screen);
   device->CreatePixelShader(k_glass_shrink, sizeof k_glass_shrink, nullptr, &g.shrink);
   device->CreatePixelShader(k_glass_blur, sizeof k_glass_blur, nullptr, &g.blur);
+  device->CreatePixelShader(k_tone, sizeof k_tone, nullptr, &g.tone);
   D3D11_SAMPLER_DESC sampler{};
   sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
   sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -182,5 +184,15 @@ void Glass(ImDrawList* dl, int id, ImVec2 min, ImVec2 max, float rounding, float
   const ImVec2 origin((float)pane.left, (float)pane.top), size((float)width, (float)height);
   dl->AddImageRounded(pane.little.Id(), min, max, (min - origin) / size, (max - origin) / size, IM_COL32_WHITE, rounding);
 }
+
+void BeginTone(ImDrawList* dl, float saturation) {
+  dl->AddCallback([](const ImDrawList*, const ImDrawCmd* cmd) {
+    const struct { float saturation, pad[3]; } look{*(const float*)cmd->UserCallbackData, {}};
+    ID3D11Buffer* constants = g.toned.Set(look);
+    g.context->PSSetConstantBuffers(0, 1, &constants);
+    g.context->PSSetShader(g.tone.Get(), nullptr, 0);
+  }, &saturation, sizeof saturation);
+}
+void EndTone(ImDrawList* dl) { dl->AddCallback(ImGui::GetPlatformIO().DrawCallback_ResetRenderState); }
 
 } // namespace som::gpu

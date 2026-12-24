@@ -122,6 +122,7 @@ void PlaylistStore::Close() {
   remote_.reset();
   path_.clear();
   playlists_.clear();
+  ++revision_;
   pending_.clear();
   SetSync(Sync::Idle);
   retryDelay_ = kFirstRetry;
@@ -213,6 +214,7 @@ Task<void> PlaylistStore::Refresh() {
     for (const auto& change : pending_) change.Apply(merged, now_());
     Sort(merged);
     playlists_ = std::move(merged);
+    ++revision_;
     Save();
     SetSync(Sync::Idle);
     retryDelay_ = kFirstRetry;
@@ -225,6 +227,7 @@ Task<void> PlaylistStore::Refresh() {
 
 void PlaylistStore::Record(PlaylistChange change) {
   change.Apply(playlists_, now_());
+  ++revision_;
   Sort(playlists_);
   pending_.push_back(std::move(change));
   Save();
@@ -298,6 +301,7 @@ void PlaylistStore::Load() {
   const Value root = Value::Parse(*data);
   if (!root["playlists"].IsArray() || !root["pending"].IsArray()) return;
   for (const Value& v : root["playlists"].Items()) if (auto p = ReadPlaylist(v)) playlists_.push_back(std::move(*p));
+  ++revision_;
   for (const Value& v : root["pending"].Items()) if (auto c = ReadChange(v)) pending_.push_back(std::move(*c));
   Sort(playlists_);
   loaded_ = true;

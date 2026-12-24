@@ -29,8 +29,9 @@ public:
   ~Screen();
   Screen(const Screen&) = delete;
   Screen& operator=(const Screen&) = delete;
-  // Runs one frame, 1/60 s after the last, with `build` between ImGui's NewFrame and Render.
-  void Frame(const std::function<void()>& build, ImU32 clear = IM_COL32(12, 12, 16, 255));
+  // Runs one frame, 1/60 s after the last, with `build` between ImGui's NewFrame and Render. Without `draw` it is
+  // laid out, and nothing more.
+  void Frame(const std::function<void()>& build, ImU32 clear = IM_COL32(12, 12, 16, 255), bool draw = true);
   Picture Read() const { return Read(target_); }
   static Picture Read(const som::gpu::Texture& texture);
   float scale;

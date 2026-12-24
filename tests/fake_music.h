@@ -35,7 +35,7 @@ public:
   std::atomic<bool> rejectKey{false};
   std::atomic<int> streamStatus{0};        // answers streams with this status and no sound
   std::atomic<long long> stallAfter{-1};   // sound stops coming after this many bytes, the connection stays
-  std::atomic<long long> dropAfter{-1};    // the connection is cut after this many bytes, once
+  std::atomic<long long> dropAfter{-1};    // the connection ends after this many bytes, once
   std::atomic<int> bytesPerSecond{0};      // slow
   std::atomic<double> delay{0};            // before each stream answers
   // What an original turned into MP3 on the way sounds like; empty refuses.
@@ -48,6 +48,9 @@ private:
   std::unique_ptr<HttpServer> http_;
 };
 
+// A made-up library: several artists, albums from every decade since the sixties, and the scripts a
+// real one has. The songs have no sound until they are given a `file`.
+std::vector<MusicTrack> Library();
 std::string AudioFile(const std::string& name); // one of tests/audio
 // A cover: two colours chosen by `seed`, as a picture Windows can read.
 std::string CoverPicture(const std::string& seed, int size);

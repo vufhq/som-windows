@@ -203,6 +203,16 @@ TEST(type, WrappingStopsAtTheLinesThereAre) {
   CHECK_EQ(type::Measure("One\nTwo", style, 150).y, 2 * type::LineHeight(style) + 4);
 }
 
+TEST(type, AParagraphCanBeCentred) {
+  Screen screen(400, 100);
+  // Short enough for one line, and not.
+  for (const char* text : {"Find any song", "Search songs, albums and artists from the catalog, and then some more"}) {
+    const Picture picture = DrawText(screen, text, {.size = 15, .lines = 0, .align = type::Align::Center}, 300);
+    const int left = Lit(picture, 0, 0, 160, 100), right = Lit(picture, 160, 0, 400, 100);
+    CHECK(left > 50);
+    CHECK(right > left / 2 && right < left * 2);
+  }
+}
 TEST(type, FiguresCanShareAWidth) {
   Screen screen(16, 16);
   type::Style style{.size = 40};

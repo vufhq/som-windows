@@ -43,6 +43,7 @@ struct Piece {
   ImVec2 size, offset;
   ComPtr<IDWriteTextLayout> layout;
   unsigned frame = 0;
+  bool cut = false; // there are more lines than it may have
 };
 
 struct KeyView {
@@ -90,6 +91,7 @@ struct State {
   unsigned made = 0, frame = 0;
 };
 std::unique_ptr<State> g;
+std::vector<Said>* g_said = nullptr;
 
 int Fixed(float v) { return (int)std::lround(std::min(v, 1e6f) * 64); }
 
@@ -280,6 +282,7 @@ Piece LayOut(std::string_view text, const Style& style, float width) {
   DWRITE_TEXT_METRICS metrics{};
   layout->GetMetrics(&metrics);
   const UINT32 lines = style.lines ? std::min<UINT32>(metrics.lineCount, (UINT32)style.lines) : metrics.lineCount;
+  piece.cut = metrics.lineCount > lines;
   piece.size = {std::min(std::ceil((style.lines == 1 ? metrics.widthIncludingTrailingWhitespace : metrics.width) - 0.01f), width), std::max(1u, lines) * line - style.lineSpacing};
   return piece;
 }
@@ -292,7 +295,7 @@ KeyView TextKey(std::string_view text, const Style& style, float width, float bl
 // A line that fits needs no width of its own, so it is drawn once however wide its place is.
 Piece& Text(std::string_view text, const Style& style, float width, float blur, bool& fits) {
   Style plain = style;
-  if (style.lines == 1) plain.align = Align::Left;
+  plain.align = Align::Left;
   Piece& whole = Find(TextKey(text, plain, FLT_MAX, blur), [&] { return LayOut(text, plain, FLT_MAX); });
   fits = whole.size.x <= width + 0.01f && (style.lines == 1 || text.find('\n') == text.npos);
   if (fits) return whole;
@@ -551,13 +554,14 @@ ImVec2 Draw(ImDrawList* dl, ImVec2 at, ImU32 color, std::string_view text, const
     if (!Here(piece.spot)) {
       if (!piece.layout) { // its picture was thrown out
         Style plain = style;
-        if (style.lines == 1) plain.align = Align::Left;
+        plain.align = Align::Left;
         piece = fits ? LayOut(text, plain, FLT_MAX) : LayOut(text, style, std::floor(width));
         piece.frame = g->frame;
       }
       Render(piece, blur, !fits && style.lines > 1);
     }
     Quad(dl, piece, at, color);
+    if (g_said) g_said->push_back({std::string(text), at, piece.size, color, !fits && (style.lines == 1 || piece.cut)});
   }
   return piece.size;
 }
@@ -606,6 +610,7 @@ void Shadow(ImDrawList* dl, ImVec2 min, ImVec2 max, float rounding, float radius
   dl->AddImage(piece.spot.texture, from, from + ImVec2(w * scale, h * scale), piece.spot.uv0, piece.spot.uv1, color);
 }
 
+void Listen(std::vector<Said>* into) { g_said = into; }
 int Pages() { return g ? (int)g->pages.size() : 0; }
 
 } // namespace som::type

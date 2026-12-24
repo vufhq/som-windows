@@ -14,7 +14,7 @@ std::wstring ProfileFile(const wchar_t* name) {
 } // namespace
 
 AppModel::AppModel(Outside outside)
-    : settings(LoadSettings()), musicServer(std::move(outside.music)), serverIndex(musicServer, ServerIndex::DefaultPath()),
+    : settings(LoadSettings()), catalog(std::move(outside.catalog)), lyrics(std::move(outside.lyrics)), musicServer(std::move(outside.music)), serverIndex(musicServer, ServerIndex::DefaultPath()),
       audioHost(std::move(outside.speakers), {}), player(&serverIndex), account(std::move(outside.project), AccountStorage(), std::move(outside.account)),
       listening(ProfileFile(L"listening.json")), blocklist(ProfileFile(L"hidden.json")), autoplay(Sources(), settings.autoplay), forYou(Sources()) {
   musicServer.SetConfig(ServerConfiguration(settings));

@@ -34,47 +34,6 @@ std::vector<std::string> Split(const std::string& line, char by) {
   return out;
 }
 
-// A made-up library: several artists, albums from every decade since the sixties, and the scripts a
-// real one has.
-std::vector<fake::MusicTrack> Library() {
-  struct Album { const char *title, *artist, *genre; int year; std::vector<const char*> songs; };
-  static const std::vector<Album> albums = {
-    {"Paper Lanterns", "The Tidewater Trio", "Jazz", 1964, {"Paper Lanterns", "Slow Ferry", "Track 2", "Track 10", "Track 1"}},
-    {"Harbour Lights", "The Tidewater Trio", "Jazz", 1968, {"Harbour Lights", "Low Tide", "Salt & Smoke"}},
-    {"Glass Highway", "Mara Quill", "Rock", 1977, {"Glass Highway", "Radio Silence", "Every Other Mile", "Fourteen Hours"}},
-    {"Neon Orchard", "Kite Machine", "Electronic", 1985, {"Neon Orchard", "Night Bus", "Pulse Width", "Afterimage"}},
-    {"Concrete Garden", "Dre Halloran", "Hip-Hop/Rap", 1996, {"Concrete Garden", "Corner Store", "Two Trains"}},
-    {"Small Hours", "Anna Björk Ólafs", "Alternative", 2004, {"Small Hours", "Þögn", "Ísland", "Until the Snow (Remastered)"}},
-    {"夜の海", "青い灯台", "J-Pop", 2013, {"夜の海", "終電", "ひまわりの丘", "カセットテープ"}},
-    {"Северный ветер", "Полярная ночь", "Alternative", 2016, {"Северный ветер", "Тихий двор", "Белые крыши"}},
-    {"밤의 도시", "하늘소리", "K-Pop", 2019, {"밤의 도시", "우산", "첫차"}},
-    {"ليل طويل", "نور الشام", "World", 2021, {"ليل طويل", "على الطريق"}},
-    {"Everything After", "Mara Quill", "Rock", 2022, {"Everything After", "Hold the Line Open (feat. Kite Machine)", "A Very Long Title That Goes On and On Until It Has to Be Cut Short Somewhere Sensible", "Homing"}},
-    {"Soft Machines", "Kite Machine", "Electronic", 2024, {"Soft Machines", "Idle Loop", "Warm Boot", "Ghost Note"}},
-  };
-  std::vector<fake::MusicTrack> out;
-  int album = 0;
-  for (const Album& a : albums) {
-    ++album;
-    int number = 0;
-    for (const char* title : a.songs) {
-      fake::MusicTrack t;
-      t.id = "song-" + std::to_string(album) + "-" + std::to_string(++number);
-      t.title = title;
-      t.artist = a.artist;
-      t.album = a.title;
-      t.albumId = "album-" + std::to_string(album);
-      t.artistId = std::string("artist-") + a.artist;
-      t.genre = a.genre;
-      t.cover = "cover-" + std::to_string(album);
-      t.year = a.year;
-      t.track = number;
-      out.push_back(std::move(t));
-    }
-  }
-  return out;
-}
-
 } // namespace
 
 int main(int argc, char** argv) {
@@ -92,7 +51,7 @@ int main(int argc, char** argv) {
   if (const char* v = option("--port")) port = atoi(v);
   if (const char* v = option("--seconds")) seconds = atoi(v);
 
-  std::vector<fake::MusicTrack> tracks = Library();
+  std::vector<fake::MusicTrack> tracks = fake::Library();
   if (!songs.empty()) {
     std::ifstream in{std::filesystem::path(som::Widen(songs))};
     int number = 0;

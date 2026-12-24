@@ -209,6 +209,9 @@ public:
   // without the key. The access token goes to an away address only.
   static Task<ConnectionResult> TestConnection(std::string address, std::string apiKey, Route::Kind kind,
                                                std::optional<AccessToken> access, Request request);
+  Task<ConnectionResult> Test(std::string address, std::string apiKey, Route::Kind kind, std::optional<AccessToken> access = {}) const {
+    return TestConnection(std::move(address), std::move(apiKey), kind, std::move(access), request_);
+  }
   static Task<net::Response> FetchFromServer(net::Request request, CancelToken cancel);
 
 private:

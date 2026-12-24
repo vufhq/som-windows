@@ -1,234 +1,230 @@
-// som for Windows: a Dear ImGui (DirectX 11) music app on real catalog data, playing from the
-// listener's own music server.
+// som for Windows: the window itself, its Direct3D device, and when to draw. What is in it is in ui/.
 #include <windows.h>
 #include <windowsx.h>
-#include <dwmapi.h>
 #include <d3d11.h>
-#include <shlobj.h>
+#include <dwmapi.h>
+#include <shellapi.h>
 #include <algorithm>
 #include <chrono>
+#include <memory>
 #include <string>
 
 #include "imgui.h"
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
 
-#include "app.h"
 #include "artwork.h"
 #include "async.h"
-#include "files.h"
+#include "gpu.h"
 #include "net.h"
-#include "theme.h"
+#include "type.h"
+#include "ui/window.h"
+#include "update.h"
 #include "util.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
 namespace {
 
-ID3D11Device* g_device = nullptr;
-ID3D11DeviceContext* g_context = nullptr;
-IDXGISwapChain* g_swapChain = nullptr;
-ID3D11RenderTargetView* g_rtv = nullptr;
-UINT g_resizeWidth = 0, g_resizeHeight = 0;
-bool g_occluded = false;
-bool g_frameDue = false; // a network result arrived; draw it without waiting out the idle delay
+using som::gpu::ComPtr;
+using Clock = std::chrono::steady_clock;
+namespace ui = som::ui;
 
-som::Fonts g_fonts;
-float g_dpi = 1.0f;
-bool g_fontsDirty = true;
-std::wstring g_exeDir;
-std::chrono::steady_clock::time_point g_lastInput = std::chrono::steady_clock::now();
-
-constexpr int kMinWidth = 1000, kMinHeight = 660;
+// The Mac's sizes, in points: a pixel each at 96 DPI.
+constexpr int kWidth = 1180, kHeight = 780, kMinWidth = 880, kMinHeight = 580;
 constexpr wchar_t kClassName[] = L"som.desktop";
-constexpr UINT kNetWake = WM_APP + 1;
+constexpr UINT kWake = WM_APP + 1;
 
-void CreateRenderTarget() {
-  ID3D11Texture2D* back = nullptr;
+ComPtr<ID3D11Device> g_device;
+ComPtr<ID3D11DeviceContext> g_context;
+ComPtr<IDXGISwapChain> g_swapChain;
+ComPtr<ID3D11RenderTargetView> g_target;
+SIZE g_resize{};
+
+std::unique_ptr<som::AppModel> g_app;
+std::unique_ptr<ui::Window> g_window;
+float g_dpi = 1;
+bool g_frameDue = true;   // something happened: draw it now
+bool g_fullScreen = false; // over the whole monitor, without an edge
+WINDOWPLACEMENT g_placement{sizeof g_placement}; // where it was before that
+Clock::time_point g_lastInput = Clock::now();
+
+// The monitor's, or SOM_DPI's: for seeing it at another scaling without changing the display settings.
+UINT DpiOf(HWND hwnd) {
+  static const UINT chosen = [] {
+    wchar_t text[8]{};
+    return GetEnvironmentVariableW(L"SOM_DPI", text, 8) > 0 ? (UINT)std::clamp(_wtoi(text), 0, 480) : 0;
+  }();
+  return chosen >= 96 ? chosen : GetDpiForWindow(hwnd);
+}
+
+// --- Direct3D ---
+
+void MakeTarget() {
+  ComPtr<ID3D11Texture2D> back;
   g_swapChain->GetBuffer(0, IID_PPV_ARGS(&back));
-  if (back) { g_device->CreateRenderTargetView(back, nullptr, &g_rtv); back->Release(); }
+  if (back) g_device->CreateRenderTargetView(back.Get(), nullptr, &g_target);
 }
 
-void CleanupRenderTarget() {
-  if (g_rtv) { g_rtv->Release(); g_rtv = nullptr; }
-}
-
-bool CreateDeviceD3D(HWND hwnd) {
-  DXGI_SWAP_CHAIN_DESC sd{};
-  sd.BufferCount = 2;
-  sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-  sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-  sd.OutputWindow = hwnd;
-  sd.SampleDesc.Count = 1;
-  sd.Windowed = TRUE;
-  sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-  sd.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
-
+bool MakeDevice(HWND hwnd) {
+  DXGI_SWAP_CHAIN_DESC desc{};
+  desc.BufferCount = 2;
+  desc.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+  desc.OutputWindow = hwnd;
+  desc.SampleDesc.Count = 1;
+  desc.Windowed = TRUE;
+  desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
   const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0};
-  D3D_FEATURE_LEVEL level;
-  HRESULT hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 2,
-                                             D3D11_SDK_VERSION, &sd, &g_swapChain, &g_device, &level, &g_context);
-  if (hr == DXGI_ERROR_UNSUPPORTED)
-    hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, levels, 2,
-                                       D3D11_SDK_VERSION, &sd, &g_swapChain, &g_device, &level, &g_context);
-  if (FAILED(hr)) return false;
-  CreateRenderTarget();
-  return true;
+  // The software renderer when there is no graphics card to speak of, as in some virtual machines.
+  for (const D3D_DRIVER_TYPE type : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP})
+    if (SUCCEEDED(D3D11CreateDeviceAndSwapChain(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, (UINT)std::size(levels), D3D11_SDK_VERSION, &desc, &g_swapChain,
+                                                &g_device, nullptr, &g_context))) {
+      MakeTarget();
+      return g_target != nullptr;
+    }
+  return false;
 }
 
-void CleanupDeviceD3D() {
-  CleanupRenderTarget();
-  if (g_swapChain) { g_swapChain->Release(); g_swapChain = nullptr; }
-  if (g_context) { g_context->Release(); g_context = nullptr; }
-  if (g_device) { g_device->Release(); g_device = nullptr; }
-}
+// --- The window ---
 
-ImFont* AddFont(const wchar_t* file, float px, int oversample = 3) {
-  // Latin plus Latin Extended, general punctuation, the trade mark sign and arrows: enough for
-  // most artist names.
-  static const ImWchar ranges[] = {0x0020, 0x024F, 0x1E00, 0x1EFF, 0x2010, 0x2044, 0x2122, 0x2122, 0x2190, 0x2199, 0};
-  ImGuiIO& io = ImGui::GetIO();
-  const std::wstring path = g_exeDir + L"\\fonts\\" + file;
-  if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
-    ImFontConfig cfg;
-    cfg.SizePixels = px * g_dpi;
-    return io.Fonts->AddFontDefault(&cfg);
-  }
-  ImFontConfig cfg;
-  cfg.OversampleH = oversample;
-  cfg.OversampleV = oversample > 1 ? 2 : 1;
-  return io.Fonts->AddFontFromFileTTF(som::Narrow(path).c_str(), px * g_dpi, &cfg, ranges);
-}
-
-ImFont* AddStyle(const som::tokens::type::Style& style) {
-  // Large glyphs need no oversampling, which keeps the atlas small at high DPI.
-  return AddFont(som::Widen(style.file).c_str(), style.size, style.size >= 30 ? 1 : 3);
-}
-
-void BuildFonts() {
-  namespace type = som::tokens::type;
-  ImGuiIO& io = ImGui::GetIO();
-  io.Fonts->Clear();
-  g_fonts.body = AddStyle(type::kBody); // first: ImGui's own widgets use it
-  g_fonts.wordmark = AddStyle(type::kWordmark);
-  g_fonts.hero = AddStyle(type::kHero);
-  g_fonts.display = AddStyle(type::kDisplay);
-  g_fonts.title = AddStyle(type::kTitle);
-  g_fonts.headline = AddStyle(type::kHeadline);
-  g_fonts.bodyStrong = AddStyle(type::kBodyStrong);
-  g_fonts.label = AddStyle(type::kLabel);
-  g_fonts.meta = AddStyle(type::kMeta);
-  g_fonts.caption = AddStyle(type::kCaption);
-  g_fonts.micro = AddStyle(type::kMicro);
-  io.FontDefault = g_fonts.body;
-  som::AppApplyStyle(g_dpi);
-  g_fontsDirty = false;
-}
-
-COLORREF ToColorRef(ImU32 col) {
-  return RGB((col >> IM_COL32_R_SHIFT) & 0xFF, (col >> IM_COL32_G_SHIFT) & 0xFF, (col >> IM_COL32_B_SHIFT) & 0xFF);
-}
+COLORREF ToColorRef(ImU32 color) { return RGB(color & 0xFF, (color >> 8) & 0xFF, (color >> 16) & 0xFF); }
 
 void ApplyWindowTheme(HWND hwnd) {
-  BOOL dark = TRUE;
-  DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
-  COLORREF caption = ToColorRef(theme::kBg), border = RGB(28, 28, 28);
-  DwmSetWindowAttribute(hwnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof caption);
-  DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &border, sizeof border);
+  const BOOL dark = TRUE;
+  DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof dark);
+  const COLORREF caption = ToColorRef(som::look::kBg), border = RGB(38, 38, 44);
+  DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption, sizeof caption);
+  DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border, sizeof border);
   // A one-pixel frame keeps the system shadow and snap animations on a borderless window.
-  MARGINS margins{0, 0, 1, 0};
+  const MARGINS margins{0, 0, 1, 0};
   DwmExtendFrameIntoClientArea(hwnd, &margins);
 }
 
+void ToggleFullScreen(HWND hwnd) {
+  g_frameDue = true;
+  if (g_fullScreen) {
+    g_fullScreen = false;
+    SetWindowLongPtrW(hwnd, GWL_STYLE, (GetWindowLongPtrW(hwnd, GWL_STYLE) & ~(LONG_PTR)WS_POPUP) | WS_OVERLAPPEDWINDOW);
+    SetWindowPlacement(hwnd, &g_placement);
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    return;
+  }
+  MONITORINFO monitor{sizeof monitor};
+  if (!GetWindowPlacement(hwnd, &g_placement) || !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) return;
+  g_fullScreen = true; // first: WM_NCCALCSIZE must leave out a maximized window's inset
+  // As a popup it goes over the taskbar too.
+  SetWindowLongPtrW(hwnd, GWL_STYLE, (GetWindowLongPtrW(hwnd, GWL_STYLE) & ~(LONG_PTR)WS_OVERLAPPEDWINDOW) | WS_POPUP);
+  const RECT& r = monitor.rcMonitor;
+  SetWindowPos(hwnd, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED);
+}
+
 LRESULT HitTest(HWND hwnd, LPARAM lParam) {
-  POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-  ScreenToClient(hwnd, &pt);
-  RECT rc;
-  GetClientRect(hwnd, &rc);
-  if (!IsZoomed(hwnd) && !som::AppFullscreen()) {
-    const int b = (int)(6 * g_dpi);
-    const bool left = pt.x < b, right = pt.x >= rc.right - b, top = pt.y < b, bottom = pt.y >= rc.bottom - b;
-    if (top && left) return HTTOPLEFT;
-    if (top && right) return HTTOPRIGHT;
-    if (bottom && left) return HTBOTTOMLEFT;
-    if (bottom && right) return HTBOTTOMRIGHT;
+  POINT at{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+  ScreenToClient(hwnd, &at);
+  if (g_fullScreen) return HTCLIENT;
+  RECT client;
+  GetClientRect(hwnd, &client);
+  if (!IsZoomed(hwnd)) {
+    const int edge = (int)(6 * g_dpi);
+    const bool left = at.x < edge, right = at.x >= client.right - edge, top = at.y < edge, bottom = at.y >= client.bottom - edge;
+    if (top) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
+    if (bottom) return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
     if (left) return HTLEFT;
     if (right) return HTRIGHT;
-    if (top) return HTTOP;
-    if (bottom) return HTBOTTOM;
   }
-  const som::Chrome& chrome = som::AppChrome();
-  if (!PtInRect(&chrome.caption, pt) || PtInRect(&chrome.controls, pt)) return HTCLIENT;
-  for (const RECT& hole : chrome.holes)
-    if (PtInRect(&hole, pt)) return HTCLIENT;
+  if (!g_window) return HTCLIENT;
+  const ui::Window::Grip& grip = g_window->GetGrip();
+  const ImVec2 point((float)at.x, (float)at.y);
+  if (!grip.band.Contains(point) || std::any_of(grip.holes.begin(), grip.holes.end(), [&](const ui::Box& hole) { return hole.Contains(point); })) return HTCLIENT;
   return HTCAPTION;
 }
 
-LRESULT WINAPI WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-  if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wParam, lParam)) return 1;
+void ReadMotionSetting() {
+  BOOL animations = TRUE; // "Animation effects"
+  SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
+  ui::SetStill(!animations);
+  g_frameDue = true;
+}
 
+void OnMediaKey(int command) {
+  som::Player& player = g_app->player;
+  switch (command) {
+    case APPCOMMAND_MEDIA_PLAY_PAUSE: return player.Toggle();
+    case APPCOMMAND_MEDIA_PLAY: if (!player.ShowPlaying()) player.Toggle(); return;
+    case APPCOMMAND_MEDIA_PAUSE: case APPCOMMAND_MEDIA_STOP: return player.Pause();
+    case APPCOMMAND_MEDIA_NEXTTRACK: return player.Next();
+    case APPCOMMAND_MEDIA_PREVIOUSTRACK: return player.Previous();
+  }
+}
+bool IsMediaKey(int command) {
+  return command == APPCOMMAND_MEDIA_PLAY_PAUSE || command == APPCOMMAND_MEDIA_PLAY || command == APPCOMMAND_MEDIA_PAUSE || command == APPCOMMAND_MEDIA_STOP ||
+         command == APPCOMMAND_MEDIA_NEXTTRACK || command == APPCOMMAND_MEDIA_PREVIOUSTRACK;
+}
+
+LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+  if (ImGui::GetCurrentContext() && ImGui_ImplWin32_WndProcHandler(hwnd, msg, wParam, lParam)) return 1;
   switch (msg) {
     case WM_NCCALCSIZE:
-      if (wParam == TRUE) {
-        // Remove the standard frame. A maximized window would otherwise overhang the monitor by
-        // the resize border, so pull it back in.
-        if (IsZoomed(hwnd) && !som::AppFullscreen()) {
-          auto* p = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
-          const UINT dpi = GetDpiForWindow(hwnd);
-          const int fx = GetSystemMetricsForDpi(SM_CXFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-          const int fy = GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-          p->rgrc[0].left += fx;
-          p->rgrc[0].right -= fx;
-          p->rgrc[0].top += fy;
-          p->rgrc[0].bottom -= fy;
-        }
-        return 0;
+      if (wParam != TRUE) break;
+      // No standard frame. A maximized window would overhang the monitor by its resize border, so that comes off.
+      if (IsZoomed(hwnd) && !g_fullScreen) {
+        RECT& client = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam)->rgrc[0];
+        const UINT dpi = GetDpiForWindow(hwnd);
+        const int pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        InflateRect(&client, -(GetSystemMetricsForDpi(SM_CXFRAME, dpi) + pad), -(GetSystemMetricsForDpi(SM_CYFRAME, dpi) + pad));
       }
-      break;
+      return 0;
     case WM_NCHITTEST:
       return HitTest(hwnd, lParam);
-    case WM_GETMINMAXINFO: {
-      auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
-      info->ptMinTrackSize = {(LONG)(kMinWidth * g_dpi), (LONG)(kMinHeight * g_dpi)};
+    case WM_GETMINMAXINFO:
+      reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize = {(LONG)(kMinWidth * g_dpi), (LONG)(kMinHeight * g_dpi)};
       return 0;
-    }
     case WM_SIZE:
-      if (wParam != SIZE_MINIMIZED) { g_resizeWidth = LOWORD(lParam); g_resizeHeight = HIWORD(lParam); }
-      return 0;
-    case WM_DPICHANGED: {
-      g_dpi = HIWORD(wParam) / 96.0f;
-      g_fontsDirty = true;
-      const RECT* r = reinterpret_cast<RECT*>(lParam);
-      SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
-      return 0;
-    }
-    case kNetWake:
+      if (wParam != SIZE_MINIMIZED) g_resize = {LOWORD(lParam), HIWORD(lParam)};
       g_frameDue = true;
       return 0;
-    case WM_MOUSEMOVE: case WM_MOUSEWHEEL: case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN:
-    case WM_RBUTTONUP: case WM_XBUTTONDOWN: case WM_XBUTTONUP: case WM_KEYDOWN: case WM_KEYUP: case WM_CHAR:
-    case WM_SYSKEYDOWN: case WM_MOUSELEAVE: case WM_SETFOCUS: case WM_KILLFOCUS:
-      g_lastInput = std::chrono::steady_clock::now();
-      break;
-    case WM_APPCOMMAND: {
-      const int cmd = GET_APPCOMMAND_LPARAM(lParam);
-      if (cmd == APPCOMMAND_MEDIA_PLAY_PAUSE || cmd == APPCOMMAND_MEDIA_PLAY || cmd == APPCOMMAND_MEDIA_PAUSE ||
-          cmd == APPCOMMAND_MEDIA_NEXTTRACK || cmd == APPCOMMAND_MEDIA_PREVIOUSTRACK || cmd == APPCOMMAND_MEDIA_STOP) {
-        som::AppOnMediaKey(cmd);
-        return TRUE;
-      }
-      break;
+    case WM_DPICHANGED: {
+      g_dpi = DpiOf(hwnd) / 96.0f;
+      ui::SetScale(g_dpi);
+      const RECT& r = *reinterpret_cast<RECT*>(lParam);
+      SetWindowPos(hwnd, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+      return 0;
     }
-    case WM_ACTIVATE:
-      if (LOWORD(wParam) != WA_INACTIVE) som::AppBecameActive();
+    case kWake:
+      g_frameDue = true;
+      return 0;
+    case WM_MOUSEMOVE: case WM_NCMOUSEMOVE: case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL: case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP:
+    case WM_XBUTTONDOWN: case WM_XBUTTONUP: case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: case WM_CHAR: case WM_MOUSELEAVE: case WM_NCMOUSELEAVE:
+    case WM_SETFOCUS: case WM_KILLFOCUS: case WM_PAINT:
+      g_lastInput = Clock::now();
+      g_frameDue = true;
       break;
+    case WM_APPCOMMAND:
+      if (!g_app || !IsMediaKey(GET_APPCOMMAND_LPARAM(lParam))) break;
+      OnMediaKey(GET_APPCOMMAND_LPARAM(lParam));
+      g_frameDue = true;
+      return TRUE;
+    case WM_ACTIVATE:
+      if (LOWORD(wParam) != WA_INACTIVE && g_app) g_app->BecameActive();
+      break;
+    case WM_SETTINGCHANGE:
+      ReadMotionSetting();
+      break;
+    case WM_POWERBROADCAST:
+      if (wParam == PBT_POWERSETTINGCHANGE) {
+        const auto& setting = *reinterpret_cast<const POWERBROADCAST_SETTING*>(lParam);
+        if (setting.PowerSetting == GUID_POWER_SAVING_STATUS && g_window) g_window->ui.host.saver = *reinterpret_cast<const DWORD*>(setting.Data) != 0;
+      }
+      return TRUE;
     case WM_ERASEBKGND:
       return 1;
     case WM_SYSCOMMAND:
       if ((wParam & 0xfff0) == SC_KEYMENU) return 0; // no Alt menu beep
       break;
     case WM_CLOSE:
-      som::AppShutdown();
+      if (g_window) g_window->Closing();
+      som::update::RunPendingInstaller();
       DestroyWindow(hwnd);
       return 0;
     case WM_DESTROY:
@@ -238,18 +234,120 @@ LRESULT WINAPI WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
   return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-// `ms`, or less when a timer is due before then.
-DWORD SleepMs(long long ms) {
+// Other windows cover all of it. A flip-model swap chain isn't told, so it is worked out from what lies above.
+bool IsCovered(HWND hwnd) {
+  // For taking pictures of it while something else is in front.
+  static const bool anyway = GetEnvironmentVariableW(L"SOM_DRAW_COVERED", nullptr, 0) > 0;
+  if (anyway) return false;
+  RECT mine;
+  if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mine, sizeof mine))) return false;
+  HRGN left = CreateRectRgnIndirect(&mine);
+  bool covered = false;
+  for (HWND above = GetWindow(hwnd, GW_HWNDPREV); above && !covered; above = GetWindow(above, GW_HWNDPREV)) {
+    if (!IsWindowVisible(above) || IsIconic(above) || (GetWindowLongW(above, GWL_EXSTYLE) & (WS_EX_LAYERED | WS_EX_TRANSPARENT))) continue;
+    DWORD cloaked = 0;
+    RECT bounds;
+    if (SUCCEEDED(DwmGetWindowAttribute(above, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked) continue;
+    if (FAILED(DwmGetWindowAttribute(above, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof bounds))) continue;
+    // Rounded corners let what is behind them show, so only a window that goes past the edges covers them.
+    HRGN other = CreateRectRgnIndirect(&bounds);
+    covered = CombineRgn(left, left, other, RGN_DIFF) == NULLREGION;
+    DeleteObject(other);
+  }
+  DeleteObject(left);
+  return covered;
+}
+
+// Waits for a message, or until something is due.
+void Rest(double seconds) {
   const double timer = som::async::SecondsUntilNextTimer();
-  if (timer >= 0) ms = std::min(ms, (long long)(timer * 1000) + 1);
-  return (DWORD)std::clamp(ms, 0ll, (long long)INFINITE);
+  if (timer >= 0) seconds = seconds < 0 ? timer : std::min(seconds, timer);
+  const DWORD ms = seconds < 0 ? INFINITE : (DWORD)std::clamp(seconds * 1000 + 0.5, 0.0, 3'600'000.0);
+  MsgWaitForMultipleObjectsEx(0, nullptr, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+}
+
+void DrawFrame(HWND hwnd) {
+  if (g_resize.cx && g_resize.cy) {
+    g_target.Reset();
+    g_swapChain->ResizeBuffers(0, (UINT)g_resize.cx, (UINT)g_resize.cy, DXGI_FORMAT_UNKNOWN, 0);
+    g_resize = {};
+    MakeTarget();
+  }
+  if (!g_target) return;
+  ui::Host& host = g_window->ui.host;
+  host.maximized = IsZoomed(hwnd) != FALSE;
+  host.fullScreen = g_fullScreen;
+  som::type::BeginFrame();
+  som::artwork::BeginFrame();
+  ImGui_ImplDX11_NewFrame();
+  ImGui_ImplWin32_NewFrame();
+  ImGui::NewFrame();
+  g_window->Frame();
+  ImGui::Render();
+  const ImVec4 page = ImGui::ColorConvertU32ToFloat4(som::look::kBg);
+  g_context->OMSetRenderTargets(1, g_target.GetAddressOf(), nullptr);
+  g_context->ClearRenderTargetView(g_target.Get(), &page.x);
+  ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+}
+
+void Run(HWND hwnd) {
+  // Messages are always seen to: the network and the player speak through them. A frame is drawn only when one
+  // is due: after input, when an answer has arrived, and as often as what moves on the page asks for. Nothing
+  // is drawn while the window is minimized or covered.
+  constexpr double kSettle = 0.12;  // after input, for what follows from it
+  constexpr double kLookAgain = 0.5; // how often to see whether it is still covered
+  Clock::time_point lastFrame = Clock::now(), lastLook{};
+  bool hidden = false;
+  const auto since = [](Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); };
+  for (;;) {
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+      if (msg.message == WM_QUIT) return;
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+    if (som::async::RunReady()) g_frameDue = true;
+    som::update::Tick();
+    if (IsIconic(hwnd)) { Rest(-1); continue; }
+
+    const double next = ui::NextFrameIn(), waited = since(lastFrame);
+    if (!g_frameDue && since(g_lastInput) >= kSettle && (next < 0 || waited < next)) {
+      Rest(next < 0 ? -1 : next - waited);
+      continue;
+    }
+    if (since(lastLook) >= kLookAgain || hidden) {
+      lastLook = Clock::now();
+      hidden = IsCovered(hwnd) || g_swapChain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED;
+    }
+    if (hidden) { Rest(kLookAgain); continue; }
+    lastFrame = Clock::now();
+    g_frameDue = false;
+    DrawFrame(hwnd);
+    g_swapChain->Present(1, 0);
+  }
+}
+
+// In the middle of the monitor the pointer is on, at the Mac's default size.
+HWND Open(HINSTANCE instance) {
+  POINT cursor;
+  GetCursorPos(&cursor);
+  MONITORINFO monitor{sizeof monitor};
+  GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY), &monitor);
+  const RECT& work = monitor.rcWork;
+  HWND hwnd = CreateWindowExW(0, kClassName, L"som", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, work.left, work.top, 100, 100, nullptr, nullptr, instance, nullptr);
+  if (!hwnd) return nullptr;
+  g_dpi = DpiOf(hwnd) / 96.0f;
+  ApplyWindowTheme(hwnd);
+  const int width = std::min((int)(kWidth * g_dpi), (int)(work.right - work.left)), height = std::min((int)(kHeight * g_dpi), (int)(work.bottom - work.top));
+  SetWindowPos(hwnd, nullptr, (work.left + work.right - width) / 2, (work.top + work.bottom - height) / 2, width, height, SWP_FRAMECHANGED | SWP_NOZORDER);
+  return hwnd;
 }
 
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
-  // One som at a time: a second launch brings the running window forward. One trying out another
-  // profile (SOM_PROFILE_DIR) runs beside it.
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
+  // One som at a time: a second launch brings the running window forward. One trying out another profile
+  // (SOM_PROFILE_DIR) runs beside it.
   const bool ownProfile = GetEnvironmentVariableW(L"SOM_PROFILE_DIR", nullptr, 0) > 0;
   HANDLE mutex = CreateMutexW(nullptr, TRUE, ownProfile ? nullptr : L"Local\\som.desktop.instance");
   if (!ownProfile && GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -261,128 +359,74 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
   }
 
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-  CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-  g_exeDir = som::ExeDir();
+  (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
   WNDCLASSEXW wc{sizeof wc};
   wc.style = CS_HREDRAW | CS_VREDRAW;
   wc.lpfnWndProc = WndProc;
   wc.hInstance = instance;
-  wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
-  wc.hIconSm = wc.hIcon;
+  wc.hIcon = wc.hIconSm = LoadIconW(instance, MAKEINTRESOURCEW(1));
   wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-  wc.hbrBackground = CreateSolidBrush(ToColorRef(theme::kBg)); // no white flash before the first frame
+  wc.hbrBackground = CreateSolidBrush(ToColorRef(som::look::kBg)); // no white flash before the first frame
   wc.lpszClassName = kClassName;
   RegisterClassExW(&wc);
-
-  // Open at 1320x860 (scaled), centred on the monitor under the cursor.
-  POINT cursor;
-  GetCursorPos(&cursor);
-  HMONITOR monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY);
-  MONITORINFO mi{sizeof mi};
-  GetMonitorInfoW(monitor, &mi);
-  UINT dpiX = 96, dpiY = 96;
-  if (HMODULE shcore = LoadLibraryW(L"shcore.dll")) {
-    using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
-    if (auto fn = reinterpret_cast<GetDpiForMonitorFn>(GetProcAddress(shcore, "GetDpiForMonitor"))) fn(monitor, 0, &dpiX, &dpiY);
-    FreeLibrary(shcore);
-  }
-  g_dpi = dpiX / 96.0f;
-  const RECT work = mi.rcWork;
-  const int w = std::min((int)(1320 * g_dpi), (int)(work.right - work.left));
-  const int h = std::min((int)(860 * g_dpi), (int)(work.bottom - work.top));
-  HWND hwnd = CreateWindowExW(0, kClassName, L"som", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-                              work.left + (work.right - work.left - w) / 2, work.top + (work.bottom - work.top - h) / 2,
-                              w, h, nullptr, nullptr, instance, nullptr);
-  g_dpi = GetDpiForWindow(hwnd) / 96.0f;
-  ApplyWindowTheme(hwnd);
-  SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
-
-  if (!CreateDeviceD3D(hwnd)) {
-    CleanupDeviceD3D();
+  HWND hwnd = Open(instance);
+  if (!hwnd || !MakeDevice(hwnd)) {
     MessageBoxW(hwnd, L"som needs DirectX 11 graphics to run.", L"som", MB_ICONERROR);
     return 1;
   }
 
   IMGUI_CHECKVERSION();
   ImGui::CreateContext();
-  ImGuiIO& io = ImGui::GetIO();
-  io.IniFilename = nullptr; // layout is fixed; nothing to persist
+  ImGui::GetIO().IniFilename = nullptr;
   ImGui_ImplWin32_Init(hwnd);
-  ImGui_ImplDX11_Init(g_device, g_context);
+  ImGui_ImplDX11_Init(g_device.Get(), g_context.Get());
+  const std::wstring fonts = som::ExeDir() + L"\\fonts";
+  som::gpu::Init(g_device.Get(), g_context.Get());
+  som::type::Init(fonts);
+  ui::Init(fonts);
+  ui::SetScale(g_dpi);
+  ReadMotionSetting();
 
-  som::async::SetWaker([hwnd] { PostMessageW(hwnd, kNetWake, 0, 0); });
+  som::async::SetWaker([hwnd] { PostMessageW(hwnd, kWake, 0, 0); });
   som::net::Init();
-  som::AppInit(hwnd, g_device);
-  BuildFonts();
+  g_app = std::make_unique<som::AppModel>();
+  ui::SetAccent(som::look::AccentNamed(g_app->settings.accent));
+  som::artwork::Init(g_device.Get());
+  som::artwork::SetCovers([](std::string id, int size) { return g_app->musicServer.CoverArt(std::move(id), size); });
+  g_app->onServerChanged = [] { som::artwork::ForgetCovers(); };
+  som::update::Init(g_app->settings.autoUpdate);
 
-  ShowWindow(hwnd, showCmd == SW_SHOWMINIMIZED ? SW_SHOWMINIMIZED : SW_SHOWNORMAL);
+  ui::Host host;
+  host.minimize = [hwnd] { ShowWindow(hwnd, SW_MINIMIZE); };
+  host.toggleMaximize = [hwnd] { ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE); };
+  host.close = [hwnd] { PostMessageW(hwnd, WM_CLOSE, 0, 0); };
+  // Not within a frame, as it resizes the window.
+  host.toggleFullScreen = [hwnd] { som::async::Post([hwnd] { ToggleFullScreen(hwnd); }); };
+  host.open = [](const std::string& url) { ShellExecuteW(nullptr, L"open", som::Widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
+  g_window = std::make_unique<ui::Window>(*g_app, std::move(host));
+  const HPOWERNOTIFY power = RegisterPowerSettingNotification(hwnd, &GUID_POWER_SAVING_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
+
+  ShowWindow(hwnd, showCommand == SW_SHOWMINIMIZED ? SW_SHOWMINIMIZED : SW_SHOWNORMAL);
   UpdateWindow(hwnd);
+  Run(hwnd);
 
-  using Clock = std::chrono::steady_clock;
-  bool done = false;
-  auto lastFrame = Clock::now();
-  while (!done) {
-    // A lighter footprint. Messages are always pumped (the network and the player talk to us through
-    // them) but a frame is drawn only when it is due: right away after input or a network
-    // result, otherwise when the UI's wait has passed (0 while animating, ~33 ms while music plays,
-    // 250 ms when nothing moves). Minimized, nothing is drawn at all.
-    for (;;) {
-      MSG msg;
-      while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
-        if (msg.message == WM_QUIT) done = true;
-      }
-      if (done) break;
-      if (IsIconic(hwnd)) { som::async::RunReady(); MsgWaitForMultipleObjects(0, nullptr, FALSE, SleepMs(INFINITE), QS_ALLINPUT); continue; }
-      if (som::async::RunReady()) g_frameDue = true;
-      const auto now = Clock::now();
-      const long long waitMs = g_occluded ? 250
-                             : g_frameDue || now - g_lastInput < std::chrono::milliseconds(250) ? 0
-                             : som::AppIdleWaitMs();
-      const long long elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastFrame).count();
-      if (elapsed >= waitMs) break;
-      MsgWaitForMultipleObjects(0, nullptr, FALSE, SleepMs(waitMs - elapsed), QS_ALLINPUT);
-    }
-    if (done) break;
-    lastFrame = Clock::now();
-    g_frameDue = false;
-
-    if (g_occluded && g_swapChain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED) continue;
-    g_occluded = false;
-
-    if (g_resizeWidth && g_resizeHeight) {
-      CleanupRenderTarget();
-      g_swapChain->ResizeBuffers(0, g_resizeWidth, g_resizeHeight, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH);
-      g_resizeWidth = g_resizeHeight = 0;
-      CreateRenderTarget();
-    }
-    if (g_fontsDirty) BuildFonts();
-
-    ImGui_ImplDX11_NewFrame();
-    ImGui_ImplWin32_NewFrame();
-    ImGui::NewFrame();
-    som::AppFrame(g_fonts, g_dpi);
-    ImGui::Render();
-
-    const ImVec4 bg = ImGui::ColorConvertU32ToFloat4(theme::kBg);
-    const float clear[4] = {bg.x, bg.y, bg.z, 1.0f};
-    g_context->OMSetRenderTargets(1, &g_rtv, nullptr);
-    g_context->ClearRenderTargetView(g_rtv, clear);
-    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-    g_occluded = g_swapChain->Present(1, 0) == DXGI_STATUS_OCCLUDED;
-
-  }
-
+  if (power) UnregisterPowerSettingNotification(power);
   som::async::SetWaker({});
-  som::AppClose();
+  g_window.reset();
+  g_app.reset();
   som::net::Shutdown();
   som::artwork::Shutdown();
+  ui::Shutdown();
+  som::type::Shutdown();
+  som::gpu::Shutdown();
   ImGui_ImplDX11_Shutdown();
   ImGui_ImplWin32_Shutdown();
   ImGui::DestroyContext();
-  CleanupDeviceD3D();
+  g_target.Reset();
+  g_swapChain.Reset();
+  g_context.Reset();
+  g_device.Reset();
   CoUninitialize();
   if (mutex) CloseHandle(mutex);
   return 0;

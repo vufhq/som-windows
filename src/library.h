@@ -17,6 +17,7 @@ public:
   // One song for each album played, newest first; kept apart from the song history's limit.
   const std::vector<Song>& RecentAlbumSongs() const { return recentAlbums_; }
   std::vector<Album> RecentAlbums() const;
+  int Revision() const { return revision_; } // bumped by every change
   bool IsLiked(int64_t songId) const { return likedIds_.contains(songId); }
   bool IsRecent(int64_t songId) const;
   bool IsRecentAlbum(int64_t albumId) const;
@@ -30,10 +31,12 @@ public:
 
 private:
   void Load();
+  void Changed();
   void Save() const;
   void RememberAlbum(const Song& song);
   void Relike();
   std::wstring path_;
+  int revision_ = 0;
   std::vector<Song> liked_, recent_, recentAlbums_;
   std::unordered_set<int64_t> likedIds_; // so every row can ask IsLiked without a search
 };

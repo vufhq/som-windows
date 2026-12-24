@@ -43,6 +43,7 @@ public:
   PlaylistStore(const PlaylistStore&) = delete;
 
   const std::vector<Playlist>& Playlists() const { return playlists_; } // most recently changed first
+  int Revision() const { return revision_; } // bumped whenever any of them changes
   Sync GetSync() const { return sync_; }
   const std::string& SyncMessage() const { return syncMessage_; } // when it failed
   bool IsLoaded() const { return loaded_; } // the server, or this PC's copy, has answered for the account
@@ -83,6 +84,7 @@ private:
   const std::function<double()> now_;
   const std::function<Task<bool>(double)> sleep_;
   std::vector<Playlist> playlists_;
+  int revision_ = 0;
   std::vector<PlaylistChange> pending_;
   Sync sync_ = Sync::Idle;
   std::string syncMessage_;

@@ -6,6 +6,7 @@
 namespace som::format {
 
 std::string Clock(double seconds); // m:ss
+std::string Ago(double seconds); // "5 minutes ago", "yesterday"
 std::string Greeting(int hour);
 std::string Greeting(); // for now
 std::string Year(const std::string& iso);

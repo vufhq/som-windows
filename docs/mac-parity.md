@@ -36,7 +36,7 @@ at commit `1acd3a1` (branch `fix/mac-full-player`).
 | --- | --- | --- | --- | --- |
 | Search, albums, artists, charts, genre charts | `Services/Catalog.swift` | `src/catalog.*` | done | `catalog` tests with made-up answers |
 | Lyrics from LRCLIB | `Services/Lyrics.swift` | `src/lyrics.*` | done | `lyrics` tests with made-up answers |
-| Cover sizes and fade | `Services/Artwork.swift` | `src/artwork.*` | different: asks for the size the screen needs at its scaling, where the Mac always asks for three times the points | |
+| Cover sizes and fade | `Services/Artwork.swift` | `src/artwork.*` | different: asks for the size the screen needs at its scaling, where the Mac always asks for three times the points | seen in the app at 100% and 150% |
 
 ## The music server
 
@@ -114,6 +114,46 @@ The sheets are pictures of everything above, drawn by `som_look_sheet <folder> [
 **Why DirectWrite.** Dear ImGui places one glyph per character, which breaks Arabic, Hindi and Thai. DirectWrite
 comes with Windows and lays all of them out properly, so som draws each piece of text with it once and keeps the
 picture. Dear ImGui itself (now 1.93.1) still draws what is typed into text fields.
+
+## Screens
+
+Three ways of checking are meant below. *Tests*: the `ui_*` groups of `som_ui_tests`, which click, type, drag and
+scroll through the real interface without a window, against made-up answers. *Pictures*: what those tests drew,
+looked at against the Swift layout. *App*: used by hand in the running app with `som_fake_server`. The `ui_screens`
+group also goes through every screen at 1180×780 and 880×580, at 100% and 150%, and fails if any of som's own words
+is cut short.
+
+| Feature | Swift source | Here | Status | Checked by |
+| --- | --- | --- | --- | --- |
+| Sections, pages opened from them, back and forward | `SomMacApp.swift` (`MacShell`), `Views/NavigationHistory.swift` | `src/shell.*` | done | `shell` tests; app |
+| The window: sidebar, toolbar, page, floating bar | `MacRootView.swift` | `src/ui/window.*` | done; the sidebar's edge can be dragged and it can be hidden, as there. Windows' own minimise, maximise and close buttons are at the right of the toolbar | tests; pictures; app, also maximised and full screen |
+| Sign in, create account, "not connected" | `Views/AccountViews.swift` | `src/ui/account_views.cpp` | done; it fades from dark into the app, where the Mac cross-fades | tests; pictures; app |
+| Account menu, sync status | `Views/AccountViews.swift` | `src/ui/account_views.cpp` | done | tests; pictures; app |
+| Sidebar with playlists | `MacRootView.swift` | `src/ui/window.cpp` | done | tests; pictures; app |
+| Home: six chips, slim bar after scrolling, every shelf | `Views/HomeView.swift` | `src/ui/home.cpp` | done | tests; pictures; app |
+| Shelves that scroll sideways | SwiftUI | `src/ui/kit.*` | done: by touchpad, Shift and the wheel, or dragging | app |
+| Explore, genre and decade pages | `Views/ExploreView.swift` | `src/ui/explore.cpp` | done | tests; pictures; app |
+| Search, songs that aren't on the server greyed out | `Views/SearchView.swift` | `src/ui/search.cpp` | done | tests; pictures; app |
+| Liked Songs, Recently Played | `Views/LibraryViews.swift`, `CollectionView.swift` | `src/ui/library_pages.cpp` | done | tests; pictures; app |
+| Every album and artist on the server | `Views/ServerLibraryViews.swift` | `src/ui/library_pages.cpp` | done | tests; pictures; app |
+| Album and artist pages, from the catalog and the server | `Views/AlbumView.swift`, `ArtistView.swift` | `src/ui/album_pages.cpp` | done | tests; pictures; app |
+| Playlist pages: reorder, rename, delete | `Views/LibraryViews.swift`, `CollectionView.swift` | `src/ui/playlist_page.cpp`, `dialog.*` | done | tests; pictures; app |
+| Song menus | `Views/SongMenu.swift` | `src/ui/parts.*`, `menu.*` | done; drawn by som rather than by the system | tests; pictures; app |
+| Player bar | `MacPlayerBar.swift` | `src/ui/player_bar.cpp` | done | tests; pictures; app |
+| Lyrics and Up next panel | `MacInspector.swift`, `Views/LyricsView.swift`, `QueueSheet.swift` | `src/ui/panel.cpp` | done; Autoplay is a drawn switch, and "Lyrics couldn't be loaded." has a margin the Mac leaves out | tests; pictures; app |
+| Full player | `MacNowPlaying.swift` | `src/ui/full_player.cpp` | done | tests; pictures; app |
+| Notices and errors | `Views/ErrorToast.swift` | `src/ui/window.cpp` | done | tests; pictures; app |
+| Settings | `Views/SettingsView.swift` | `src/ui/settings_panel.cpp` | different: a panel over the page, not a window of its own. Same sections and words, plus Updates | tests; pictures; app |
+| Eight accent colours | `Design/Appearance.swift` | `src/look.h`, `src/ui/settings_panel.cpp` | done | tests; app |
+| Dialogs and menus | AppKit | `src/ui/dialog.*`, `menu.*` | different: drawn by som in its own colours | tests; pictures; app |
+| Reduce Motion | `Fluid/*`, SwiftUI | `src/ui/kit.*` | done, from Windows' "Animation effects" | tests |
+| Text size at 100%, 150% and other scalings | points | `src/ui/kit.*` | done | tests; pictures; app at 150%. Moving between monitors at different scalings wasn't tried: this PC has one |
+| Screen readers | VoiceOver labels throughout | | **missing**: Dear ImGui draws pictures, and tells Narrator nothing about them. It would need a UI Automation tree of its own | |
+| Typing in joined or right-to-left scripts | AppKit | `src/ui/kit.*` | different: text *fields* are still Dear ImGui's, so Arabic or Hindi being typed is shown unjoined; once it's anywhere else it is right | `type` tests |
+
+**When it draws.** Measured on this PC at 1180×780, as a share of one processor core and of the graphics card: Home
+with its smoke 5.5% and 4.1%, Explore's genre cards 2.3% and 1.3%, and nothing at all on a still page, when minimised
+or when other windows cover it.
 
 ## Windows only
 

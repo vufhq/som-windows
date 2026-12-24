@@ -117,6 +117,10 @@ std::vector<Op> Make(type::Icon icon) {
   case Asterisk: return {Line("M0 -38 V38 M-33 -19 L33 19 M33 -19 L-33 19", 1.05f)};              // asterisk
   case Menu: return {Line("M-42 -27 H42 M-42 0 H42 M-42 27 H42")};
   case Sidebar: return {Line(Box(-50, -38, 100, 76, 14)), Line("M-18 -38 V38"), Line("M-37 -20 H-31 M-37 -6 H-31 M-37 8 H-31", 0.7f)}; // sidebar.left
+  case House:                                                                                     // house
+    return {Line("M-50 2 L-4 -38 Q0 -41 4 -38 L50 2"), Line("M-34 -8 V34 Q-34 41 -27 41 H27 Q34 41 34 34 V-8"), Line("M-11 40 V19 Q-11 15 -7 15 H7 Q11 15 11 19 V40"), Fill("M27 -36 H37 V-14 L27 -23 Z", 1.5f)};
+  case Globe: return {Line(Disc(0, 0, 45.6f)), Line("M0 -45 C-27 -25 -27 25 0 45 C27 25 27 -25 0 -45 M-45 0 H45 M-38 -24 Q0 -14 38 -24 M-38 24 Q0 14 38 24", 0.8f)}; // globe
+  case Clock: return {Line(Disc(0, 0, 45.6f)), Line("M0 -29 V2 H-20")};                             // clock
   // The som mark, from the website's Logo.tsx by way of Mark.swift: 740 × 970 with its origin at 290,150.
   case Mark:
     return {Fill("M-30.1031 -18.5567 C-30.1031 -34.5361 -6.1856 -48.4536 10.3093 -48.4536 C22.6804 -48.4536 32.9897 -40.7216 32.9897 -30.9278 C32.9897 -22.1649 25.7732 -16.2887 15.4639 -16.2887 "

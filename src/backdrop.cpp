@@ -20,7 +20,7 @@ std::vector<uint8_t> Backdrop::Shrink(const uint8_t* pixels, int width, int heig
   return out;
 }
 
-void Backdrop::Draw(ImDrawList* dl, ImVec2 min, ImVec2 max, float scale, const std::string& key, const std::vector<uint8_t>& little, float opacity) {
+void Backdrop::Draw(ImDrawList* dl, ImVec2 min, ImVec2 max, float scale, const std::string& key, const std::vector<uint8_t>& little, float opacity, float zoom) {
   const float width = max.x - min.x, height = max.y - min.y, side = std::max(width, height); // the cover fills the box
   if (width < 1 || height < 1 || little.size() != (size_t)kSide * kSide * 4) return;
   const float sigma = std::round(80 * scale / side * kSide * 16) / 16;
@@ -58,7 +58,7 @@ void Backdrop::Draw(ImDrawList* dl, ImVec2 min, ImVec2 max, float scale, const s
     texture_ = gpu::MakeTexture(kSide, kSide, DXGI_FORMAT_R8G8B8A8_UNORM, gpu::Read, pixels.data(), kSide * 4);
   }
   if (!texture_) return;
-  const ImVec2 spare((1 - width / side) / 2, (1 - height / side) / 2);
+  const ImVec2 spare((1 - width / side / zoom) / 2, (1 - height / side / zoom) / 2);
   dl->AddImage(texture_.Id(), min, max, spare, {1 - spare.x, 1 - spare.y}, IM_COL32(255, 255, 255, (int)(std::clamp(opacity, 0.0f, 1.0f) * 255 + 0.5f)));
 }
 

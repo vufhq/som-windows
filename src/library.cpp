@@ -33,6 +33,11 @@ void MusicLibrary::Load() {
   Relike();
 }
 
+void MusicLibrary::Changed() {
+  ++revision_;
+  Save();
+}
+
 void MusicLibrary::Save() const {
   json::Value root = json::Value::Object();
   root.Set("version", 2).Set("liked", SongsValue(liked_)).Set("recent", SongsValue(recent_)).Set("recentAlbums", SongsValue(recentAlbums_));
@@ -74,7 +79,7 @@ void MusicLibrary::ToggleLike(const Song& song) {
   if (it != liked_.end()) liked_.erase(it);
   else liked_.insert(liked_.begin(), copy);
   Relike();
-  Save();
+  Changed();
 }
 
 void MusicLibrary::AddRecent(const Song& song) {
@@ -83,23 +88,23 @@ void MusicLibrary::AddRecent(const Song& song) {
   std::erase_if(recent_, [&](const Song& s) { return s.id == copy.id; });
   recent_.insert(recent_.begin(), copy);
   if (recent_.size() > kMaxRecent) recent_.resize(kMaxRecent);
-  Save();
+  Changed();
 }
 
 void MusicLibrary::RemoveRecent(int64_t id) {
   std::erase_if(recent_, [id](const Song& s) { return s.id == id; });
-  Save();
+  Changed();
 }
 
 void MusicLibrary::RemoveRecentAlbum(int64_t id) {
   std::erase_if(recentAlbums_, [id](const Song& s) { return s.albumId == id; });
-  Save();
+  Changed();
 }
 
 void MusicLibrary::ClearRecent() {
   recent_.clear();
   recentAlbums_.clear();
-  Save();
+  Changed();
 }
 
 void MusicLibrary::RememberAlbum(const Song& song) {

@@ -31,7 +31,8 @@ public:
   void Wait(double seconds); // returns early when the server is stopping
   bool KeepOpen() const { return keepOpen_; }
   void End() { keepOpen_ = false; } // closes the connection politely, however much was promised
-  void Drop(); // cuts the connection, as a server that dies would
+  void Drop(); // cuts the connection, as a server that dies would: what was sent just before may be lost too
+  void Finish() { keepOpen_ = false; } // closes it once all that was sent has arrived, even if more was promised
 
 private:
   uintptr_t socket_;

@@ -15,6 +15,20 @@ std::string Clock(double seconds) {
   return buf;
 }
 
+std::string Ago(double seconds) {
+  const auto ago = [](long long n, const char* unit) { return std::to_string(n) + " " + unit + (n == 1 ? " ago" : "s ago"); };
+  constexpr double kMinute = 60, kHour = 60 * kMinute, kDay = 24 * kHour;
+  const auto of = [&](double unit) { return std::llround(seconds / unit); };
+  if (!(seconds >= 0.5)) return "now";
+  if (of(1) < 60) return ago(of(1), "second");
+  if (of(kMinute) < 60) return ago(of(kMinute), "minute");
+  if (of(kHour) < 24) return ago(of(kHour), "hour");
+  if (of(kDay) < 7) return of(kDay) == 1 ? "yesterday" : ago(of(kDay), "day");
+  if (of(kDay) < 30) return of(kDay * 7) == 1 ? "last week" : ago(of(kDay * 7), "week");
+  if (of(kDay) < 365) return of(kDay * 30.4) <= 1 ? "last month" : ago(std::min(11ll, of(kDay * 30.4)), "month");
+  return of(kDay * 365) == 1 ? "last year" : ago(of(kDay * 365), "year");
+}
+
 std::string Greeting(int hour) {
   return hour < 5 ? "Good night" : hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : hour < 22 ? "Good evening" : "Good night";
 }

@@ -4,7 +4,9 @@
 #include <thread>
 #include "audio_track.h"
 #include "fake_music.h"
+#include "files.h"
 #include "song_stream.h"
+#include "util.h"
 
 // The songs in tests/audio grow louder in step with the time, from silence to full volume over 12
 // seconds, with noise in the second half that makes it take far more of the file. How loud the sound is
@@ -114,17 +116,33 @@ TEST(audio, FlacHeadersAreCheckedNotGuessed) {
 }
 
 TEST(audio, AConversionPlaysBeforeItHasFinished) {
+  // Eight times the song, a minute and a half, sent so slowly that all of it would take eight seconds.
   fake::MusicServer server(Songs());
+  const std::string once = files::Read(Widen(fake::AudioFile("ramp-cbr.mp3"))).value_or("");
+  std::string eight;
+  for (int i = 0; i < 8; ++i) eight += once;
+  const std::wstring file = files::Local() + L"\\eight.mp3";
+  REQUIRE(files::Write(file, eight));
+  server.transcoded = Narrow(file);
+  server.bytesPerSecond = 100'000;
+  std::shared_ptr<SongStream> stream;
+  const auto converted = OpenTrack(server.Url("/rest/stream?id=opus&apiKey=test-key&format=mp3&maxBitRate=320&estimateContentLength=true"), &stream);
+  REQUIRE(converted);
+  AudioChunk chunk;
+  CHECK(converted->Read(chunk) == Got::Chunk);
+  CHECK(stream->Held().second < eight.size() / 2);
+}
+
+TEST(audio, AConversionPlaysToItsRealEnd) {
   // The way Navidrome converts: no ranges, a length it only guesses, and slower than a file.
-  server.bytesPerSecond = 40'000; // the whole song would take over two seconds
-  const auto start = std::chrono::steady_clock::now();
+  fake::MusicServer server(Songs());
+  server.bytesPerSecond = 200'000;
   std::shared_ptr<SongStream> stream;
   const S mp3 = server.Url("/rest/stream?id=opus&apiKey=test-key&format=mp3&maxBitRate=320&estimateContentLength=true");
   const auto converted = OpenTrack(mp3, &stream);
   REQUIRE(converted);
   AudioChunk chunk;
   CHECK(converted->Read(chunk) == Got::Chunk);
-  CHECK(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < 3.5);
   CHECK(!stream->Ranged());
   CHECK(std::fabs(converted->Duration() - 12) < 0.5);
   CHECK(converted->Seek(6));
