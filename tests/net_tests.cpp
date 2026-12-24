@@ -53,6 +53,24 @@ TEST(net, AnIPv6AddressWorks) {
   CHECK_EQ(Do(Client::MusicServer, server.Url("/")).body, std::string("six"));
 }
 
+// An answer already here when it is asked for arrives on the thread that asks, inside WinHTTP's own call. That once
+// left the thread that keeps the time and the one with the answer waiting for each other, for good.
+TEST(net, ThousandsOfQuickAnswersNeverLockUp) {
+  HttpServer server([](const HttpRequest&, HttpReply& reply) { reply.Full(200, "text/plain", "ok"); });
+  int left = 6000, right = 0;
+  const std::string url = server.Url("/");
+  std::function<void()> next = [&] {
+    if (left == 0) return;
+    --left;
+    net::Send(Client::MusicServer, {.url = url}, [&](net::Response& r) {
+      if (r.body == "ok") ++right;
+      next();
+    });
+  };
+  for (int i = 0; i < 24; ++i) next();
+  CHECK(test::Until([&] { return right == 6000; }, 60));
+}
+
 TEST(net, ErrorsCanBeToldApart) {
   CHECK(Do(Client::MusicServer, "http://127.0.0.1:" + std::to_string(DeadPort()) + "/").error == Error::CannotConnect);
   CHECK(Do(Client::MusicServer, "http://som-test.invalid/").error == Error::CannotResolve);

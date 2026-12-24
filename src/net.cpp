@@ -76,11 +76,13 @@ struct Context { // one per WinHTTP request, freed when it says it is closing
 };
 
 HINTERNET g_sessions[kClients] = {};
-std::mutex g_mutex; // guards the table and the flags below
+// Guards the table and the flags below. A transfer may be locked by whoever takes this one, since WinHTTP can answer
+// inside a call made for it; so nobody holding this one may wait for a transfer.
+std::mutex g_mutex;
 std::unordered_map<Id, TransferPtr> g_active;
 Id g_nextId = 1;
 std::condition_variable g_deadlines;
-bool g_started = false;
+bool g_started = false, g_recheck = false; // a deadline may be sooner than DeadlineThread knows
 std::atomic<bool> g_stopping{false};
 
 std::mutex g_workMutex;
@@ -88,6 +90,22 @@ std::condition_variable g_workReady;
 std::deque<std::function<void()>> g_work;
 
 void Start(const TransferPtr& t);
+
+void RecheckDeadlines() {
+  {
+    std::lock_guard lock(g_mutex);
+    g_recheck = true;
+  }
+  g_deadlines.notify_one();
+}
+
+std::vector<TransferPtr> Active() {
+  std::lock_guard lock(g_mutex);
+  std::vector<TransferPtr> out;
+  out.reserve(g_active.size());
+  for (const auto& [id, t] : g_active) out.push_back(t);
+  return out;
+}
 
 Error ErrorFrom(DWORD code) {
   switch (code) {
@@ -202,7 +220,7 @@ void Conclude(const TransferPtr& t, Error error) {
   });
 }
 
-// Hands the outcome over, once. Never called with the transfer locked. A request that found no network
+// Hands the outcome over, once. A request that found no network
 // may instead be put aside until there is one, unless it is `final`.
 void Finish(const TransferPtr& t, Error error, bool final = false) {
   HINTERNET handle = nullptr, connection = nullptr;
@@ -220,7 +238,7 @@ void Finish(const TransferPtr& t, Error error, bool final = false) {
     else t->finished = true;
   }
   CloseHandles(handle, connection);
-  if (park) { g_deadlines.notify_one(); return; }
+  if (park) return RecheckDeadlines();
   if (error == Error::CannotConnect && (t->client == Client::MusicServer || t->client == Client::MusicStream)) {
     Enqueue([t] { Conclude(t, BlockedHere(t->request.url) ? Error::Blocked : Error::CannotConnect); });
     return;
@@ -324,7 +342,7 @@ void CALLBACK OnStatus(HINTERNET, DWORD_PTR context, DWORD status, LPVOID info, 
         if (t->begun) return;
         t->begun = true;
         t->progress = async::Now();
-        g_deadlines.notify_one();
+        RecheckDeadlines();
         return;
       case WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE:
         t->progress = async::Now();
@@ -427,17 +445,16 @@ void Start(const TransferPtr& t) {
     }
   }
   if (failed) Finish(t, error);
-  else g_deadlines.notify_one();
+  else RecheckDeadlines();
 }
 
 // One thread keeps every request's time, so none depends on the UI thread being free.
 void DeadlineThread() {
-  std::unique_lock lock(g_mutex);
   while (!g_stopping) {
     const double now = async::Now();
     double next = now + 3600;
     std::vector<TransferPtr> late;
-    for (const auto& [id, t] : g_active) {
+    for (const TransferPtr& t : Active()) {
       const Policy& policy = PolicyFor(t->client);
       std::lock_guard inner(t->mutex);
       double due = policy.total > 0 ? t->started + policy.total : now + 3600;
@@ -445,19 +462,16 @@ void DeadlineThread() {
       if (due <= now) late.push_back(t);
       else next = std::min(next, due);
     }
-    if (!late.empty()) {
-      lock.unlock();
-      for (const auto& t : late) {
-        bool parked;
-        { std::lock_guard inner(t->mutex); parked = t->parked; }
-        Finish(t, parked ? Error::Offline : Error::TimedOut, true);
-      }
-      late.clear();
-      lock.lock();
-      continue;
+    for (const auto& t : late) {
+      bool parked;
+      { std::lock_guard inner(t->mutex); parked = t->parked; }
+      Finish(t, parked ? Error::Offline : Error::TimedOut, true);
     }
+    if (!late.empty()) continue;
     // Sooner than strictly needed at times: progress moves a deadline without waking this thread.
-    g_deadlines.wait_for(lock, std::chrono::duration<double>(std::max(0.01, next - now)));
+    std::unique_lock lock(g_mutex);
+    g_deadlines.wait_for(lock, std::chrono::duration<double>(std::max(0.01, next - now)), [] { return g_recheck || g_stopping; });
+    g_recheck = false;
   }
 }
 
@@ -584,7 +598,7 @@ void Resume(Id id) {
     t->progress = async::Now();
     over = Read(*t, error);
   }
-  g_deadlines.notify_one();
+  RecheckDeadlines();
   if (over) Finish(t, error);
 }
 
@@ -607,15 +621,14 @@ bool HasNetwork() {
 }
 
 void NetworkChanged() {
-  std::vector<TransferPtr> parked;
-  {
-    std::lock_guard lock(g_mutex);
-    for (const auto& [id, t] : g_active) {
-      std::lock_guard inner(t->mutex);
-      if (t->parked && !t->finished) parked.push_back(t);
+  for (const TransferPtr& t : Active()) {
+    bool parked;
+    {
+      std::lock_guard lock(t->mutex);
+      parked = t->parked && !t->finished;
     }
+    if (parked) Start(t);
   }
-  for (const auto& t : parked) Start(t);
 }
 
 std::string UrlEncode(std::string_view s) {

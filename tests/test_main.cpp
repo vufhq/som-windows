@@ -54,6 +54,8 @@ int main(int argc, char** argv) {
   const char* group = argc > 1 ? argv[1] : nullptr;
   const char* only = argc > 2 ? argv[2] : nullptr;
   g_root = std::filesystem::temp_directory_path() / ("som-tests-" + std::to_string(GetCurrentProcessId()));
+  std::error_code ignored;
+  std::filesystem::remove_all(g_root, ignored); // left by one that was stopped, whose number Windows has given out again
   NewProfile(); // from the start: no test may ever see the real one
   int ran = 0, failed = 0;
   for (const Case& c : Cases()) {
@@ -65,7 +67,6 @@ int main(int argc, char** argv) {
     if (g_failures != before) { ++failed; printf("  FAIL %s.%s\n", c.group, c.name); }
     fflush(stdout);
   }
-  std::error_code ignored;
   std::filesystem::remove_all(g_root, ignored);
   printf("%d tests, %d failed\n", ran, failed);
   fflush(stdout);
